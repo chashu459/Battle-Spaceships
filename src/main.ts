@@ -33,8 +33,8 @@ class App {
   /** Two independent targeting planes; aiming snaps to their
    *  intersection line. */
   private planes: TargetPlane[] = [
-    { axis: "x", value: 12 },
-    { axis: "y", value: 8 },
+    { axis: "x", value: 8 },
+    { axis: "y", value: 12 },
     { axis: "z", value: 3 },
   ];
 
@@ -297,7 +297,7 @@ class App {
         : cellToWorld(attack.target, this.engine.config).add(
             // Enemy launch point offset toward the enemy side; the
             // actual firing pivot stays hidden.
-            new THREE.Vector3(10, 5, 6),
+            new THREE.Vector3(4, 5, -12),
           );
       return {
         from,
@@ -447,14 +447,15 @@ class App {
       this.orientation = axes[(axes.indexOf(this.orientation) + 1) % 3]!;
       this.refresh();
     } else if (["w", "a", "s", "d", "c", "v"].includes(event.key.toLowerCase())) {
-      // WS moves X, AD moves Y, C/V moves Z: together they focus
+      // WS moves Y, AD moves X, C/V moves Z: together they focus
       // a single cell at the three planes' intersection.
-      // W/S move along X (toward/away from the enemy), A/D along Y.
+      // W/S move Y toward/away from the enemy, A/D move X
+      // left/right, C/V move Z down/up.
       const moves: Record<string, [Axis, number]> = {
-        w: ["x", 1],
-        s: ["x", -1],
-        a: ["y", -1],
-        d: ["y", 1],
+        w: ["y", 1],
+        s: ["y", -1],
+        a: ["x", -1],
+        d: ["x", 1],
         c: ["z", -1],
         v: ["z", 1],
       };

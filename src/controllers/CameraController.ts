@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { TrackballControls } from "three/examples/jsm/controls/TrackballControls.js";
+import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 
 export interface CameraPose {
   position: THREE.Vector3;
@@ -15,19 +15,20 @@ interface CameraTransition {
 }
 
 /**
- * Trackball camera adapted from the Minesweeper 3D reference:
- * 360-degree orbit + roll, no pan, zoom, camera-attached lights,
- * eased transitions for focus/reset/view-switching, and pose
- * save/restore so each battlefield keeps its own orientation/zoom.
+ * Camera keeps the board level (no roll/horizon tilt): pan, zoom,
+ * swing to the sides and underneath, but never around to the back
+ * face. Eased transitions for focus/reset.
  */
 export class CameraController {
-  readonly controls: TrackballControls;
+  readonly controls: OrbitControls;
   private readonly camera: THREE.PerspectiveCamera;
   private readonly canvas: HTMLCanvasElement;
   private readonly renderer: THREE.WebGLRenderer;
   private transition: CameraTransition | null = null;
 
-  static readonly DEFAULT_DIR = new THREE.Vector3(0.62, 0.42, 1).normalize();
+  // Slight top-down from the player's side: front face visible,
+  // own zone closest, enemy far ahead.
+  static readonly DEFAULT_DIR = new THREE.Vector3(0, 0.45, 1).normalize();
   static readonly DEFAULT_DISTANCE = 29;
 
   constructor(
@@ -40,14 +41,24 @@ export class CameraController {
     this.canvas = canvas;
     this.renderer = renderer;
 
-    this.controls = new TrackballControls(camera, canvas);
-    this.controls.rotateSpeed = 3.0;
-    this.controls.zoomSpeed = 1.35;
-    this.controls.noPan = true;
-    this.controls.noZoom = false;
+    // OrbitControls keeps the horizon level by construction:
+    // yaw/pitch only, never roll. Azimuth limits keep the back
+    // face hidden while allowing side views; polar limits allow
+    // underneath and top-down.
+    this.controls = new OrbitControls(camera, canvas);
+    this.controls.rotateSpeed = 0.85;
+    this.controls.zoomSpeed = 1.1;
+    this.controls.enablePan = true;
+    this.controls.panSpeed = 0.9;
+    this.controls.enableZoom = true;
+    this.controls.enableDamping = true;
+    this.controls.dampingFactor = 0.12;
     this.controls.minDistance = 5;
     this.controls.maxDistance = 60;
-    this.controls.dynamicDampingFactor = 0.16;
+    this.controls.minAzimuthAngle = -1.5;
+    this.controls.maxAzimuthAngle = 1.5;
+    this.controls.minPolarAngle = 0.32;
+    this.controls.maxPolarAngle = Math.PI - 0.32;
 
     // Camera-attached studio lights: shading stays consistent orbiting.
     scene.add(new THREE.HemisphereLight(0xdbeafe, 0x0f172a, 0.85));
@@ -73,7 +84,6 @@ export class CameraController {
     this.renderer.setSize(width, height, false);
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
-    this.controls.handleResize();
   };
 
   private defaultPose(): CameraPose {
@@ -155,12 +165,16 @@ export class CameraController {
     );
   }
 
-  roll(deltaRad: number): void {
-    const viewDir = this.controls.target
-      .clone()
-      .sub(this.camera.position)
-      .normalize();
-    this.camera.up.applyAxisAngle(viewDir, deltaRad).normalize();
+  roll(_deltaRad: number): void {
+    // Roll is disabled while the camera is locked to the front.
+  }
+
+  /** Pan target stays near the board. */
+  private clampPanTarget(): void {
+    const target = this.controls.target;
+    target.x = THREE.MathUtils.clamp(target.x, -11, 11);
+    target.y = THREE.MathUtils.clamp(target.y, -6, 6);
+    target.z = THREE.MathUtils.clamp(target.z, -11, 11);
   }
 
   cancelTransition(): void {
@@ -179,5 +193,6 @@ export class CameraController {
       if (raw >= 1) this.transition = null;
     }
     this.controls.update();
+    this.clampPanTarget();
   }
 }

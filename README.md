@@ -40,7 +40,7 @@ npm run build      # typecheck + production build
 ## Rules
 
 - Battlefield: 14 (x) × 14 (y) × 6 (z) = 1,792 cells, shared.
-  Deployment zones: you x 0–5, enemy x 10–15; middle is contested.
+  Axes: X left→right, Y toward the enemy, Z down→up. Deployment zones: you y 0–5, enemy y 10–15; middle is contested. Camera keeps the board level: pan/zoom, sides and underneath allowed, no roll, never the back face.
 - Fleet: Carrier 5, Battleship 4, Cruiser 3, Submarine 3, Destroyer 2
   (footprint cells; each ship has a pivot/engine node, placement and
   rotation are around the pivot). Ships may touch, cannot overlap,

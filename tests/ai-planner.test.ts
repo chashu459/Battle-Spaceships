@@ -131,8 +131,8 @@ describe("AI targeting planner", () => {
     const view = engine.visibleStateFor("ai");
     // Mark the entire human zone as wreck except one unknown pocket.
     const knowledge: Record<string, "wreck"> = {};
-    for (let x = 0; x <= 5; x++)
-      for (let y = 0; y < 16; y++)
+    for (let x = 0; x < 16; x++)
+      for (let y = 0; y <= 5; y++)
         for (let z = 0; z < 7; z++) knowledge[coordKey({ x, y, z })] = "wreck";
     for (let x = 0; x <= 2; x++)
       for (let y = 0; y <= 2; y++)

@@ -12,14 +12,13 @@ export interface InputCallbacks {
 /**
  * Mouse/touch input following the Minesweeper 3D reference:
  * a movement threshold separates click-select from drag-orbit,
- * right-click cancels (right-drag rolls the camera), double-click
+ * right-click cancels (right-drag pans), double-click
  * focuses the camera pivot, tap selects on touch.
  */
 export class InputController {
   private downPos = { x: 0, y: 0 };
   private downButton = 0;
   private isRightDragging = false;
-  private prevMouseX = 0;
   private prevTouchAngle: number | null = null;
 
   constructor(
@@ -33,17 +32,12 @@ export class InputController {
       this.downButton = e.button;
       if (e.pointerType !== "touch" && e.button === 2) {
         this.isRightDragging = true;
-        this.prevMouseX = e.clientX;
       }
     });
 
     canvas.addEventListener("pointermove", (e) => {
       if (e.pointerType === "touch") return;
-      if (this.isRightDragging) {
-        callbacks.onRoll((e.clientX - this.prevMouseX) * 0.008);
-        this.prevMouseX = e.clientX;
-        return;
-      }
+      if (this.isRightDragging) return; // right-drag pans (controls)
       // While orbiting with the left button held, don't churn hover.
       if (e.buttons !== 0) return;
       callbacks.onHover(pick(e.clientX, e.clientY));
@@ -72,7 +66,7 @@ export class InputController {
 
     canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 
-    // Two-finger twist rolls the camera on touchscreens.
+    // Two-finger twist is ignored while the camera is front-locked.
     canvas.addEventListener(
       "touchstart",
       (e) => {
@@ -95,7 +89,7 @@ export class InputController {
           if (delta > Math.PI) delta -= Math.PI * 2;
           if (delta < -Math.PI) delta += Math.PI * 2;
           this.prevTouchAngle = angle;
-          callbacks.onRoll(-delta);
+          void delta;
         }
       },
       { passive: true },

@@ -120,7 +120,10 @@ export class BattlefieldRenderer {
             (plane) => cell[plane.axis] === plane.value,
           ).length;
           const inEnemy =
-            x >= enemyZone.min.x && x <= enemyZone.max.x;
+            x >= enemyZone.min.x &&
+            x <= enemyZone.max.x &&
+            y >= enemyZone.min.y &&
+            y <= enemyZone.max.y;
           if (activePlanes.length >= 2 && planeHits === activePlanes.length) {
             // Intersection line cells: strongest highlight.
             set(cell, COLORS.selected, 0.55, COLORS.selected, 0.8);

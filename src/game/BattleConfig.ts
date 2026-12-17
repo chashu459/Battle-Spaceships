@@ -7,10 +7,16 @@ export interface Zone {
   max: Vec3;
 }
 
+/**
+ * Axis convention (player-facing):
+ *   x: left to right, low to high
+ *   y: toward the enemy, low (your side) to high (enemy side)
+ *   z: up and down, low (down) to high (up)
+ */
 export interface BoardDimensions {
-  width: number; // x
-  height: number; // y
-  depth: number; // z
+  width: number; // x extent
+  height: number; // y extent (toward enemy)
+  depth: number; // z extent (up)
 }
 
 /**
@@ -33,8 +39,8 @@ export interface BattleConfig {
 export const DEFAULT_BATTLE_CONFIG: BattleConfig = {
   board: { width: 16, height: 16, depth: 7 },
   deploymentZones: {
-    human: { min: { x: 0, y: 0, z: 0 }, max: { x: 5, y: 15, z: 6 } },
-    ai: { min: { x: 10, y: 0, z: 0 }, max: { x: 15, y: 15, z: 6 } },
+    human: { min: { x: 0, y: 0, z: 0 }, max: { x: 15, y: 5, z: 6 } },
+    ai: { min: { x: 0, y: 10, z: 0 }, max: { x: 15, y: 15, z: 6 } },
   },
   fleet: DEFAULT_FLEET,
   blast: { width: 3, height: 3, depth: 3 },

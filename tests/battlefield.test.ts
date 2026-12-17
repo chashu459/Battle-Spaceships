@@ -36,8 +36,8 @@ describe("config and footprint definitions", () => {
     const config = DEFAULT_BATTLE_CONFIG;
     expect(config.board).toEqual({ width: 16, height: 16, depth: 7 });
     expect(config.board.width * config.board.height * config.board.depth).toBe(1792);
-    expect(config.deploymentZones.human.max.x).toBe(5);
-    expect(config.deploymentZones.ai.min.x).toBe(10);
+    expect(config.deploymentZones.human.max.y).toBe(5);
+    expect(config.deploymentZones.ai.min.y).toBe(10);
     expect(config.fleet.map((s) => s.footprint.length)).toEqual([5, 4, 3, 3, 2]);
     expect(config.blast).toEqual({ width: 3, height: 3, depth: 3 });
     expect(config.planningDurationSeconds).toBe(120);
@@ -117,21 +117,21 @@ describe("orientation and transformed footprints", () => {
 });
 
 describe("deployment validation", () => {
-  it("carrier fits along X within the 6-wide zone", () => {
+  it("carrier fits along Y within the 6-deep zone", () => {
     const engine = new BattlefieldEngine({ seed: 1 });
-    // Pivot at x=2: cells span x 0..4, inside the 6-wide zone.
+    // Pivot at y=2: cells span y 0..4, inside the 6-deep zone.
     expect(
-      engine.previewDeployment("human-carrier", { x: 2, y: 0, z: 0 }, orientationAlong("x")).ok,
+      engine.previewDeployment("human-carrier", { x: 0, y: 2, z: 0 }, orientationAlong("y")).ok,
     ).toBe(true);
-    // Pivot at x=4: cells span x 2..6, one past the zone.
+    // Pivot at y=4: cells span y 2..6, one past the zone.
     const alongX = engine.previewDeployment(
       "human-carrier",
-      { x: 4, y: 0, z: 0 },
-      orientationAlong("x"),
+      { x: 0, y: 4, z: 0 },
+      orientationAlong("y"),
     );
     expect(alongX).toMatchObject({ ok: false, reason: "outside-deployment-zone" });
     expect(
-      engine.previewDeployment("human-carrier", { x: 0, y: 2, z: 0 }, orientationAlong("y")).ok,
+      engine.previewDeployment("human-carrier", { x: 2, y: 0, z: 0 }, orientationAlong("x")).ok,
     ).toBe(true);
     expect(
       engine.previewDeployment("human-carrier", { x: 0, y: 0, z: 2 }, orientationAlong("z")).ok,
@@ -141,10 +141,10 @@ describe("deployment validation", () => {
   it("rejects contested space, enemy zone, out-of-bounds, and overlap", () => {
     const engine = new BattlefieldEngine({ seed: 1 });
     expect(
-      engine.previewDeployment("human-destroyer", { x: 6, y: 0, z: 0 }, orientationAlong("y")),
+      engine.previewDeployment("human-destroyer", { x: 0, y: 7, z: 0 }, orientationAlong("x")),
     ).toMatchObject({ ok: false, reason: "outside-deployment-zone" });
     expect(
-      engine.previewDeployment("human-destroyer", { x: 9, y: 0, z: 0 }, orientationAlong("y")),
+      engine.previewDeployment("human-destroyer", { x: 0, y: 12, z: 0 }, orientationAlong("x")),
     ).toMatchObject({ ok: false, reason: "outside-deployment-zone" });
     expect(
       engine.previewDeployment("human-destroyer", { x: 0, y: 15, z: 0 }, orientationAlong("y")),

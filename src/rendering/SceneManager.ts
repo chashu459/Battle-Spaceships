@@ -226,10 +226,12 @@ export class SceneManager {
    * camera, so users can track which way is which while orbiting.
    */
   private buildGyroscope(): void {
+    // Game axes in world directions: X right, Y toward the enemy
+    // (away from the default camera), Z up.
     const axes: Array<[THREE.Vector3, number, string, string]> = [
       [new THREE.Vector3(1, 0, 0), 0xf87171, "X", "#fca5a5"],
-      [new THREE.Vector3(0, 1, 0), 0x4ade80, "Y", "#86efac"],
-      [new THREE.Vector3(0, 0, 1), 0x60a5fa, "Z", "#93c5fd"],
+      [new THREE.Vector3(0, 0, -1), 0x4ade80, "Y", "#86efac"],
+      [new THREE.Vector3(0, 1, 0), 0x60a5fa, "Z", "#93c5fd"],
     ];
     for (const [dir, color, text, labelColor] of axes) {
       const arrow = new THREE.ArrowHelper(dir, new THREE.Vector3(), 1, color, 0.28, 0.16);
@@ -253,9 +255,9 @@ export class SceneManager {
     // A great circle for every axis plane (XY, XZ, YZ) gives the
     // gyroscope its sphere element.
     const circles: Array<[THREE.Euler, number]> = [
-      [new THREE.Euler(0, 0, 0), 0x60a5fa], // XY plane, normal Z
-      [new THREE.Euler(Math.PI / 2, 0, 0), 0x4ade80], // XZ plane, normal Y
-      [new THREE.Euler(0, Math.PI / 2, 0), 0xf87171], // YZ plane, normal X
+      [new THREE.Euler(0, 0, 0), 0x4ade80], // world XY = game XZ, normal game Y
+      [new THREE.Euler(Math.PI / 2, 0, 0), 0x60a5fa], // world XZ = game XY, normal game Z
+      [new THREE.Euler(0, Math.PI / 2, 0), 0xf87171], // world YZ = game YZ, normal game X
     ];
     for (const [rotation, color] of circles) {
       const circle = new THREE.Mesh(

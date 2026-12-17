@@ -22,9 +22,13 @@ function candidatesFor(view: VisibleState): Candidate[] {
   const candidates: Candidate[] = [];
   const minX = Math.max(0, enemyZone.min.x - 1);
   const maxX = Math.min(config.board.width - 1, enemyZone.max.x + 1);
+  const minY = Math.max(0, enemyZone.min.y - 1);
+  const maxY = Math.min(config.board.height - 1, enemyZone.max.y + 1);
+  const minZ = Math.max(0, enemyZone.min.z - 1);
+  const maxZ = Math.min(config.board.depth - 1, enemyZone.max.z + 1);
   for (let x = minX; x <= maxX; x++)
-    for (let y = 0; y < config.board.height; y++)
-      for (let z = 0; z < config.board.depth; z++) {
+    for (let y = minY; y <= maxY; y++)
+      for (let z = minZ; z <= maxZ; z++) {
         const target = { x, y, z };
         candidates.push({
           target,
@@ -70,8 +74,8 @@ export function planTargetingOrders(
     if (difficulty === "random") {
       target = {
         x: enemyZone.min.x + Math.floor(rng() * (enemyZone.max.x - enemyZone.min.x + 1)),
-        y: Math.floor(rng() * config.board.height),
-        z: Math.floor(rng() * config.board.depth),
+        y: enemyZone.min.y + Math.floor(rng() * (enemyZone.max.y - enemyZone.min.y + 1)),
+        z: enemyZone.min.z + Math.floor(rng() * (enemyZone.max.z - enemyZone.min.z + 1)),
       };
     } else {
       let best: Vec3 | null = null;

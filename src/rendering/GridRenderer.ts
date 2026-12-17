@@ -118,7 +118,11 @@ export class GridRenderer {
       const zone = this.config.deploymentZones[owner];
       const min = cellToWorld(zone.min, this.config);
       const max = cellToWorld(zone.max, this.config);
-      const size = max.clone().sub(min).addScalar(CELL_SPACING);
+      const size = max
+        .clone()
+        .sub(min)
+        .set(Math.abs(max.x - min.x), Math.abs(max.y - min.y), Math.abs(max.z - min.z))
+        .addScalar(CELL_SPACING);
       const center = min.clone().add(max).multiplyScalar(0.5);
       const geometry = new THREE.BoxGeometry(size.x, size.y, size.z);
       const box = new THREE.Mesh(
@@ -157,27 +161,20 @@ export class GridRenderer {
       label.position.copy(pos);
       group.add(label);
     };
-    // X ticks along the bottom-front edge, Y up the left-front edge,
-    // Z along the bottom-left edge: a readable coordinate system.
+    // X ticks left->right along the bottom-front edge, Y ticks
+    // going away from the player along the left-bottom edge, Z
+    // ticks up the left-front edge.
     for (let x = 0; x < width; x++) {
-      const pos = cellToWorld({ x, y: 0, z: depth - 1 }, this.config);
-      tick(String(x), new THREE.Vector3(pos.x, pos.y - CELL_SPACING * 0.95, pos.z));
+      const pos = cellToWorld({ x, y: 0, z: 0 }, this.config);
+      tick(String(x), new THREE.Vector3(pos.x, pos.y - CELL_SPACING * 0.95, pos.z), "#fca5a5");
     }
     for (let y = 0; y < height; y++) {
-      const pos = cellToWorld({ x: 0, y, z: depth - 1 }, this.config);
-      tick(String(y), new THREE.Vector3(pos.x - CELL_SPACING * 0.95, pos.y, pos.z));
+      const pos = cellToWorld({ x: 0, y, z: 0 }, this.config);
+      tick(String(y), new THREE.Vector3(pos.x - CELL_SPACING * 0.95, pos.y - CELL_SPACING * 0.4, pos.z), "#86efac");
     }
     for (let z = 0; z < depth; z++) {
       const pos = cellToWorld({ x: 0, y: 0, z }, this.config);
-      tick(
-        String(z),
-        new THREE.Vector3(
-          pos.x - CELL_SPACING * 0.95,
-          pos.y - CELL_SPACING * (0.95 + (z % 2) * 0.4),
-          pos.z,
-        ),
-        "#5eead4",
-      );
+      tick(String(z), new THREE.Vector3(pos.x - CELL_SPACING * 0.95, pos.y, pos.z), "#93c5fd");
     }
     const axisTitle = (text: string, cell: Vec3, offset: THREE.Vector3) => {
       const label = makeLabel(text, "#a5f3fc");
@@ -185,9 +182,9 @@ export class GridRenderer {
       label.position.copy(cellToWorld(cell, this.config)).add(offset);
       group.add(label);
     };
-    axisTitle("X →", { x: width - 1, y: 0, z: depth - 1 }, new THREE.Vector3(1.2, -1.9, 0));
-    axisTitle("Y ↑", { x: 0, y: height - 1, z: depth - 1 }, new THREE.Vector3(-1.9, 0.6, 0));
-    axisTitle("Z ⤢", { x: 0, y: 0, z: 0 }, new THREE.Vector3(-1.9, -1.9, 0));
+    axisTitle("X →", { x: width - 1, y: 0, z: 0 }, new THREE.Vector3(1.4, -1.9, 0));
+    axisTitle("Y ⤢ enemy", { x: 0, y: height - 1, z: 0 }, new THREE.Vector3(-1.9, -1.2, 0));
+    axisTitle("Z ↑", { x: 0, y: 0, z: depth - 1 }, new THREE.Vector3(-1.9, 0.7, 0));
     return group;
   }
 
@@ -230,12 +227,15 @@ export class GridRenderer {
 
     active.forEach((plane) => {
       const color = colors[plane.axis];
+      // World axes: X = game x, Y = game z (up), Z = game y.
       const size = new THREE.Vector3(
         dims.x * CELL_SPACING,
-        dims.y * CELL_SPACING,
         dims.z * CELL_SPACING,
+        dims.y * CELL_SPACING,
       );
-      size[plane.axis] = CELL_SPACING;
+      if (plane.axis === "x") size.x = CELL_SPACING;
+      else if (plane.axis === "z") size.y = CELL_SPACING;
+      else size.z = CELL_SPACING;
       const centerCell: Vec3 = {
         x: (width - 1) / 2,
         y: (height - 1) / 2,

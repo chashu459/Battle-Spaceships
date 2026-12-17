@@ -135,19 +135,19 @@ describe("planning lifecycle", () => {
     const engine = new BattlefieldEngine({ seed: 1 });
     // Park one ship per side facing each other; others hold.
     engine.resetDeployment("ai");
-    engine.placeShip("ai-destroyer", { x: 11, y: 5, z: 2 }, orientationAlong("y"));
+    engine.placeShip("ai-destroyer", { x: 5, y: 11, z: 2 }, orientationAlong("x"));
     engine.randomizeRemaining("ai");
-    engine.placeShip("human-destroyer", { x: 2, y: 5, z: 2 }, orientationAlong("y"));
+    engine.placeShip("human-destroyer", { x: 5, y: 2, z: 2 }, orientationAlong("x"));
     engine.randomizeRemaining("human");
     expect(engine.startBattle()).toBe(true);
 
     // Both destroyers (2 health) blast each other's pivot twice via
     // two ships each: destroyer + cruiser orders.
     const orders: Array<["human" | "ai", string, { x: number; y: number; z: number }]> = [
-      ["human", "human-destroyer", { x: 11, y: 5, z: 2 }],
-      ["human", "human-cruiser", { x: 11, y: 5, z: 2 }],
-      ["ai", "ai-destroyer", { x: 2, y: 5, z: 2 }],
-      ["ai", "ai-cruiser", { x: 2, y: 5, z: 2 }],
+      ["human", "human-destroyer", { x: 5, y: 11, z: 2 }],
+      ["human", "human-cruiser", { x: 5, y: 11, z: 2 }],
+      ["ai", "ai-destroyer", { x: 5, y: 2, z: 2 }],
+      ["ai", "ai-cruiser", { x: 5, y: 2, z: 2 }],
     ];
     for (const [player, shipId, target] of orders) {
       expect(engine.setOrder(player, { shipId, type: "attack", target }).ok).toBe(true);
