@@ -140,7 +140,11 @@ export class CameraController {
   }
 
   unfocus(): void {
-    const offset = this.camera.position.clone().sub(this.controls.target);
+    const offset = this.camera.position
+      .clone()
+      .sub(this.controls.target)
+      .normalize()
+      .multiplyScalar(CameraController.DEFAULT_DISTANCE);
     this.goToPose(
       {
         position: offset,

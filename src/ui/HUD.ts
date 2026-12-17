@@ -47,7 +47,6 @@ export interface HudCallbacks {
   onHold: () => void;
   onSubmitOrders: () => void;
   onDifficulty: (difficulty: "random" | "sweep") => void;
-  onPlaneAxis: (slot: number, axis: Axis) => void;
   onPlaneValue: (slot: number, value: number | null) => void;
   onResetCamera: () => void;
   onNewGame: () => void;
@@ -86,8 +85,15 @@ export class HUD {
         case "start-battle": this.callbacks.onStartBattle(); break;
         case "hold": this.callbacks.onHold(); break;
         case "submit": this.callbacks.onSubmitOrders(); break;
-        case "plane-axis": this.callbacks.onPlaneAxis(Number(target.dataset.slot), value as Axis); break;
-        case "plane-off": this.callbacks.onPlaneValue(Number(target.dataset.slot), null); break;
+        case "plane-toggle": {
+          const slot = Number(target.dataset.slot);
+          const isOff = target.dataset.value === "off";
+          this.callbacks.onPlaneValue(
+            slot,
+            isOff ? Number(target.dataset.current) : null,
+          );
+          break;
+        }
         case "plane-step": {
           const slot = Number(target.dataset.slot);
           const current = Number(target.dataset.current);
@@ -217,26 +223,25 @@ export class HUD {
             <div class="row"><button data-action="new-game">New game</button></div>
           </div>`;
 
+    const planeColors = ["#f87171", "#4ade80", "#60a5fa"];
     const planeControls = model.planes
       .map((plane, slot) => {
         const max = model.boardDims[plane.axis] - 1;
-        const axisButtons = (["x", "y", "z"] as Axis[])
-          .map(
-            (axis) =>
-              `<button class="seg ${plane.axis === axis ? "active" : ""}" data-action="plane-axis" data-slot="${slot}" data-value="${axis}">${axis.toUpperCase()}</button>`,
-          )
-          .join("");
         const value = plane.value ?? Math.floor(max / 2);
-        return `<span class="plane-control">
-          <span class="depth-label">Plane ${slot + 1}</span>${axisButtons}
-          <button data-action="plane-step" data-slot="${slot}" data-current="${value}" data-value="-1">−</button>
+        const color = planeColors[slot % planeColors.length];
+        return `<span class="plane-control" style="--plane-color:${color}">
+          <span class="plane-name">${plane.axis.toUpperCase()}</span>
+          <button data-action="plane-step" data-slot="${slot}" data-current="${value}" data-value="-1" title="Move ${plane.axis.toUpperCase()} plane down">−</button>
           <input type="range" min="0" max="${max}" step="1" value="${value}" data-action="plane-slider" data-slot="${slot}" />
-          <button data-action="plane-step" data-slot="${slot}" data-current="${value}" data-value="1">+</button>
-          <span class="plane-value">${plane.value === null ? "off" : `${plane.axis.toUpperCase()}=${plane.value}`}</span>
-          <button data-action="plane-off" data-slot="${slot}">Off</button>
+          <button data-action="plane-step" data-slot="${slot}" data-current="${value}" data-value="1" title="Move ${plane.axis.toUpperCase()} plane up">+</button>
+          <span class="plane-value">${plane.value === null ? "off" : plane.value}</span>
+          <button class="plane-toggle ${plane.value === null ? "" : "on"}" data-action="plane-toggle" data-slot="${slot}" data-current="${value}" data-value="${plane.value === null ? "off" : "on"}">${plane.value === null ? "On" : "Off"}</button>
         </span>`;
       })
-      .join('<span class="sep"></span>');
+      .join("");
+    const focusLabel = model.planes.every((plane) => plane.value !== null)
+      ? `Focus ${model.planes.map((plane) => `${plane.axis.toUpperCase()}${plane.value}`).join(" · ")}`
+      : "Planes";
 
     const banner =
       model.phase === "finished" && model.outcome
@@ -254,8 +259,8 @@ export class HUD {
       <div class="pill top-right"><button data-action="toggle-sound" title="Toggle sound">${model.soundOn ? "♪ Sound" : "♪ Muted"}</button><button data-action="reset-camera" title="Reset camera">⌂ Camera</button></div>
       ${panel}
       <div class="pill coord-badge">—</div>
-      <div class="pill depth-bar">${planeControls}</div>
-      <div class="hint">Drag orbit · scroll zoom · right-drag roll · click select/target · R rotate ship · [ ] move plane 1 · ; ' move plane 2 · Enter confirm/submit · Esc cancel</div>
+      <div class="pill depth-bar"><span class="depth-label">${focusLabel}</span>${planeControls}</div>
+      <div class="hint">Drag orbit · scroll zoom · right-drag roll · click select/target · R rotate ship · WASD move X/Y · C/V move Z · Space target focused cell · Enter confirm/submit · Esc cancel</div>
       ${banner}
     `;
     this.coordEl = this.root.querySelector(".coord-badge");

@@ -3,13 +3,31 @@ import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment
 import { CameraController } from "../controllers/CameraController";
 import type { BattleConfig } from "../game/BattleConfig";
 import type { VisibleState } from "../game/PlayerKnowledge";
-import type { Vec3 } from "../game/types";
+import type { Axis, Vec3 } from "../game/types";
 import {
   BattlefieldRenderer,
   type BattlefieldPresentation,
 } from "./BattlefieldRenderer";
 import { EffectsRenderer } from "./EffectsRenderer";
-import { makeLabel } from "./Materials";
+/** Big single-letter sprite for the gyroscope; billboards to camera. */
+function makeGyroLabel(text: string, color: string): THREE.Sprite {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext("2d")!;
+  ctx.font = "700 170px 'Segoe UI', system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.shadowColor = color;
+  ctx.shadowBlur = 18;
+  ctx.fillStyle = color;
+  ctx.fillText(text, 128, 134);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return new THREE.Sprite(
+    new THREE.SpriteMaterial({ map: texture, transparent: true, depthTest: false }),
+  );
+}
 
 /**
  * Owns the Three.js scene: space environment (starfield, restrained
@@ -34,6 +52,7 @@ export class SceneManager {
     -1.95, 1.95, 1.95, -1.95, 0.1, 10,
   );
   private readonly gyroGroup = new THREE.Group();
+  private gyroLabels: Array<{ sprite: THREE.Sprite; dir: THREE.Vector3 }> = [];
 
   constructor(canvas: HTMLCanvasElement, config: BattleConfig) {
     this.canvas = canvas;
@@ -140,8 +159,18 @@ export class SceneManager {
     return group;
   }
 
-  /** Raycast pick: nearest cell under the pointer, or null. */
-  pickCell(clientX: number, clientY: number): Vec3 | null {
+  /**
+   * Raycast pick with targeting-plane priority: among all cells the
+   * ray passes through, prefer an intersection-line cell, then a
+   * cell on either highlight plane, then the nearest cell. This
+   * makes aiming lock onto the highlighted intersection/planes
+   * instead of whatever cell happens to be front-most.
+   */
+  pickCell(
+    clientX: number,
+    clientY: number,
+    planes: Array<{ axis: Axis; value: number | null }> = [],
+  ): Vec3 | null {
     const rect = this.canvas.getBoundingClientRect();
     this.pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
     this.pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
@@ -150,8 +179,41 @@ export class SceneManager {
       this.battlefield.pickTargets(),
       false,
     );
-    if (hits.length === 0 || hits[0]!.instanceId === undefined) return null;
-    return this.battlefield.cellAtInstance(hits[0]!.instanceId);
+    if (hits.length === 0) return null;
+    const cells: Vec3[] = [];
+    const seen = new Set<string>();
+    for (const hit of hits) {
+      if (hit.instanceId === undefined) continue;
+      const cell = this.battlefield.cellAtInstance(hit.instanceId);
+      if (!cell) continue;
+      const key = `${cell.x},${cell.y},${cell.z}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      cells.push(cell);
+    }
+    if (cells.length === 0) return null;
+    const active = planes.filter(
+      (plane): plane is { axis: Axis; value: number } => plane.value !== null,
+    );
+    if (active.length > 0) {
+      const planeHits = (cell: Vec3) =>
+        active.filter((plane) => cell[plane.axis] === plane.value).length;
+      const intersection = cells.find((cell) => planeHits(cell) === active.length);
+      if (intersection) return intersection;
+      const nearIntersection = cells.find((cell) =>
+        active.every(
+          (plane) => Math.abs(cell[plane.axis] - plane.value) <= 1,
+        ),
+      );
+      if (nearIntersection) {
+        const snapped = { ...nearIntersection };
+        for (const plane of active) snapped[plane.axis] = plane.value;
+        return snapped;
+      }
+      const onPlane = cells.find((cell) => planeHits(cell) >= 1);
+      if (onPlane) return onPlane;
+    }
+    return cells[0]!;
   }
 
   sync(view: VisibleState, presentation: BattlefieldPresentation): void {
@@ -172,10 +234,13 @@ export class SceneManager {
     for (const [dir, color, text, labelColor] of axes) {
       const arrow = new THREE.ArrowHelper(dir, new THREE.Vector3(), 1, color, 0.28, 0.16);
       this.gyroGroup.add(arrow);
-      const label = makeLabel(text, labelColor);
-      label.scale.set(1.25, 0.62, 1);
-      label.position.copy(dir).multiplyScalar(1.28);
-      this.gyroGroup.add(label);
+      const label = makeGyroLabel(text, labelColor);
+      label.scale.set(0.62, 0.62, 1);
+      // Labels live outside the rotating group and are repositioned
+      // each frame; sprites billboard to the camera, so the letters
+      // always face the user and stay readable.
+      this.gyroLabels.push({ sprite: label, dir: dir.clone() });
+      this.gyroScene.add(label);
       const negative = new THREE.Line(
         new THREE.BufferGeometry().setFromPoints([
           new THREE.Vector3(),
@@ -185,25 +250,41 @@ export class SceneManager {
       );
       this.gyroGroup.add(negative);
     }
-    const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(1.05, 0.012, 8, 64),
-      new THREE.MeshBasicMaterial({
-        color: 0x67e8f9,
-        transparent: true,
-        opacity: 0.35,
-      }),
-    );
-    this.gyroGroup.add(ring);
+    // A great circle for every axis plane (XY, XZ, YZ) gives the
+    // gyroscope its sphere element.
+    const circles: Array<[THREE.Euler, number]> = [
+      [new THREE.Euler(0, 0, 0), 0x60a5fa], // XY plane, normal Z
+      [new THREE.Euler(Math.PI / 2, 0, 0), 0x4ade80], // XZ plane, normal Y
+      [new THREE.Euler(0, Math.PI / 2, 0), 0xf87171], // YZ plane, normal X
+    ];
+    for (const [rotation, color] of circles) {
+      const circle = new THREE.Mesh(
+        new THREE.TorusGeometry(1.05, 0.012, 8, 72),
+        new THREE.MeshBasicMaterial({
+          color,
+          transparent: true,
+          opacity: 0.4,
+        }),
+      );
+      circle.rotation.copy(rotation);
+      this.gyroGroup.add(circle);
+    }
     this.gyroScene.add(this.gyroGroup);
     this.gyroCamera.position.set(0, 0, 4);
   }
 
   private renderGyroscope(): void {
-    const size = 118;
+    const size = 138;
     const margin = 14;
     const height = this.canvas.clientHeight || window.innerHeight;
     // Mirror the main camera orientation (including roll).
     this.gyroGroup.quaternion.copy(this.camera.quaternion).invert();
+    for (const { sprite, dir } of this.gyroLabels) {
+      sprite.position
+        .copy(dir)
+        .applyQuaternion(this.gyroGroup.quaternion)
+        .multiplyScalar(1.32);
+    }
     this.renderer.setScissorTest(true);
     this.renderer.setScissor(margin, height - size - 58, size, size);
     this.renderer.setViewport(margin, height - size - 58, size, size);

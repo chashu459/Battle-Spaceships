@@ -35,7 +35,16 @@ class App {
   private planes: TargetPlane[] = [
     { axis: "x", value: 12 },
     { axis: "y", value: 8 },
+    { axis: "z", value: 3 },
   ];
+
+  /** The single focused cell when all three planes are on. */
+  private focusedCell(): Vec3 | null {
+    if (this.planes.some((plane) => plane.value === null)) return null;
+    const cell: Vec3 = { x: 0, y: 0, z: 0 };
+    for (const plane of this.planes) cell[plane.axis] = plane.value as number;
+    return cell;
+  }
   private hovered: Vec3 | null = null;
   private selected: Vec3 | null = null;
   private selectedShipId: string | null = null;
@@ -83,23 +92,6 @@ class App {
         this.difficulty = difficulty;
         this.ai = new SimultaneousAI(difficulty);
       },
-      onPlaneAxis: (slot, axis) => {
-        const other = this.planes[1 - slot]!;
-        // Planes must fix different axes; swap if needed.
-        if (other.axis === axis) other.axis = this.planes[slot]!.axis;
-        this.planes[slot]!.axis = axis;
-        const dims = {
-          x: this.engine.config.board.width,
-          y: this.engine.config.board.height,
-          z: this.engine.config.board.depth,
-        };
-        for (const plane of this.planes) {
-          if (plane.value !== null) {
-            plane.value = Math.min(plane.value, dims[plane.axis] - 1);
-          }
-        }
-        this.refresh();
-      },
       onPlaneValue: (slot, value) => {
         const dims = {
           x: this.engine.config.board.width,
@@ -124,7 +116,7 @@ class App {
 
     new InputController(
       canvas,
-      (x, y) => this.scene.pickCell(x, y),
+      (x, y) => this.scene.pickCell(x, y, this.planes),
       {
         onHover: (cell) => {
           this.hovered = cell ? snapToIntersection(cell, this.planes) : null;
@@ -454,21 +446,32 @@ class App {
       const axes: Axis[] = ["x", "y", "z"];
       this.orientation = axes[(axes.indexOf(this.orientation) + 1) % 3]!;
       this.refresh();
-    } else if (["[", "]", ";", "'"].includes(event.key)) {
-      const slot = event.key === "[" || event.key === "]" ? 0 : 1;
-      const delta = event.key === "]" || event.key === "'" ? 1 : -1;
+    } else if (["w", "a", "s", "d", "c", "v"].includes(event.key.toLowerCase())) {
+      // WASD moves the X/Y planes, C/V moves Z: together they focus
+      // a single cell at the three planes' intersection.
+      const moves: Record<string, [Axis, number]> = {
+        a: ["x", -1],
+        d: ["x", 1],
+        w: ["y", 1],
+        s: ["y", -1],
+        c: ["z", -1],
+        v: ["z", 1],
+      };
+      const [axis, delta] = moves[event.key.toLowerCase()]!;
       const dims = {
         x: this.engine.config.board.width,
         y: this.engine.config.board.height,
         z: this.engine.config.board.depth,
       };
-      const plane = this.planes[slot]!;
-      const current = plane.value ?? Math.floor(dims[plane.axis] / 2);
-      plane.value = Math.max(
-        0,
-        Math.min(current + delta, dims[plane.axis] - 1),
-      );
+      const plane = this.planes.find((p) => p.axis === axis)!;
+      const current = plane.value ?? Math.floor(dims[axis] / 2);
+      plane.value = Math.max(0, Math.min(current + delta, dims[axis] - 1));
+      this.hovered = this.focusedCell();
       this.refresh();
+    } else if (event.key === " ") {
+      event.preventDefault();
+      const focus = this.focusedCell();
+      if (focus) this.onSelectCell(focus);
     } else if (event.key === "Escape") {
       this.selected = null;
       this.scene.cameraController.unfocus();
@@ -519,7 +522,7 @@ class App {
       ...EMPTY_PRESENTATION,
       planes: this.planes,
       hovered: this.hovered,
-      selected: this.selected,
+      selected: this.selected ?? this.focusedCell(),
       selectedShipId: this.selectedShipId,
       previewCells: preview.cells,
       previewValid: preview.valid,

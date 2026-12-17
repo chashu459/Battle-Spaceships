@@ -121,11 +121,11 @@ export class BattlefieldRenderer {
           ).length;
           const inEnemy =
             x >= enemyZone.min.x && x <= enemyZone.max.x;
-          if (planeHits >= 2) {
+          if (activePlanes.length >= 2 && planeHits === activePlanes.length) {
             // Intersection line cells: strongest highlight.
-            set(cell, COLORS.selected, 0.85, COLORS.selected, 1.1);
+            set(cell, COLORS.selected, 0.55, COLORS.selected, 0.8);
           } else if (planeHits === 1) {
-            set(cell, COLORS.gridBright, 0.42, COLORS.gridBright, 0.35);
+            set(cell, COLORS.gridBright, 0.3, COLORS.gridBright, 0.3);
           } else if (inEnemy) {
             set(cell, COLORS.enemy, 0.1, COLORS.enemy, 0.28);
           } else {

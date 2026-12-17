@@ -74,7 +74,7 @@ button.primary.start { background: rgba(5, 150, 105, 0.55); border-color: rgba(5
 .panel {
   position: absolute;
   left: 14px;
-  top: 190px;
+  top: 206px;
   width: 292px;
   max-height: calc(100vh - 290px);
   overflow-y: auto;
@@ -175,5 +175,7 @@ select {
   .depth-label { display: none; }
 }
 .plane-control { display: inline-flex; align-items: center; gap: 4px; }
-.plane-control input[type="range"] { width: 90px; accent-color: #22d3ee; pointer-events: auto; }
+.plane-control input[type="range"] { width: 80px; accent-color: var(--plane-color, #22d3ee); pointer-events: auto; }
+.plane-name { font-weight: 700; color: var(--plane-color); width: 14px; text-align: center; }
+.plane-toggle.on { border-color: var(--plane-color); color: var(--plane-color); }
 .plane-value { font-variant-numeric: tabular-nums; color: #fde68a; min-width: 44px; text-align: center; }

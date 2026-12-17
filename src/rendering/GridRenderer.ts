@@ -225,11 +225,11 @@ export class GridRenderer {
     if (active.length === 0) return;
     const { width, height, depth } = this.config.board;
     const dims = { x: width, y: height, z: depth };
-    const colors = [COLORS.gridBright, 0xe879f9];
+    const colors: Record<Axis, number> = { x: 0xf87171, y: 0x4ade80, z: 0x60a5fa };
     this.planeGroup = new THREE.Group();
 
-    active.forEach((plane, index) => {
-      const color = colors[index % colors.length]!;
+    active.forEach((plane) => {
+      const color = colors[plane.axis];
       const size = new THREE.Vector3(
         dims.x * CELL_SPACING,
         dims.y * CELL_SPACING,
@@ -249,24 +249,23 @@ export class GridRenderer {
         new THREE.MeshBasicMaterial({
           color,
           transparent: true,
-          opacity: 0.055,
+          opacity: 0.03,
           depthWrite: false,
         }),
       );
       mesh.position.copy(center);
       const edges = new THREE.LineSegments(
         new THREE.EdgesGeometry(geometry),
-        new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.8 }),
+        new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.45 }),
       );
       edges.position.copy(center);
       this.planeGroup!.add(mesh, edges);
     });
 
-    if (active.length >= 2) {
-      const [first, second] = active as [
-        { axis: Axis; value: number },
-        { axis: Axis; value: number },
-      ];
+    for (let i = 0; i < active.length; i++)
+    for (let j = i + 1; j < active.length; j++) {
+      const first = active[i]!;
+      const second = active[j]!;
       const freeAxis = (["x", "y", "z"] as Axis[]).find(
         (axis) => axis !== first.axis && axis !== second.axis,
       )!;
@@ -286,7 +285,7 @@ export class GridRenderer {
         new THREE.LineBasicMaterial({
           color: COLORS.selected,
           transparent: true,
-          opacity: 1,
+          opacity: 0.65,
         }),
       );
       this.planeGroup.add(line);
