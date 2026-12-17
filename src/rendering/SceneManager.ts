@@ -1,0 +1,168 @@
+import * as THREE from "three";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { CameraController } from "../controllers/CameraController";
+import type { Vec3 } from "../game/types";
+import {
+  BattlefieldRenderer,
+  type BattlefieldPresentation,
+} from "./BattlefieldRenderer";
+import { EffectsRenderer } from "./EffectsRenderer";
+
+/**
+ * Owns the Three.js scene: space environment (starfield, restrained
+ * nebula glow, fog), the battlefield, effects, camera, raycast
+ * picking, and the render loop. Game rules live in the engine; this
+ * class only displays state it is given.
+ */
+export class SceneManager {
+  readonly camera: THREE.PerspectiveCamera;
+  readonly cameraController: CameraController;
+  readonly battlefield = new BattlefieldRenderer();
+  readonly effects = new EffectsRenderer();
+  private readonly scene = new THREE.Scene();
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly canvas: HTMLCanvasElement;
+  private readonly raycaster = new THREE.Raycaster();
+  private readonly pointer = new THREE.Vector2();
+  private lastTime = performance.now();
+  private stars: THREE.Points;
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.canvas = canvas;
+    this.scene.background = new THREE.Color(0x020617);
+    this.scene.fog = new THREE.FogExp2(0x020617, 0.008);
+
+    this.camera = new THREE.PerspectiveCamera(
+      46,
+      window.innerWidth / window.innerHeight,
+      0.1,
+      220,
+    );
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    this.renderer.setSize(window.innerWidth, window.innerHeight, false);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environmentIntensity = 0.5;
+    pmrem.dispose();
+
+    this.stars = this.buildStarfield();
+    this.scene.add(this.stars, this.buildNebula(), this.battlefield.group, this.effects.group);
+
+    this.cameraController = new CameraController(
+      this.camera,
+      canvas,
+      this.scene,
+      this.renderer,
+    );
+    this.animate();
+  }
+
+  private buildStarfield(): THREE.Points {
+    const count = 1600;
+    const positions = new Float32Array(count * 3);
+    const colors = new Float32Array(count * 3);
+    const palette = [
+      new THREE.Color(0xffffff),
+      new THREE.Color(0xa5f3fc),
+      new THREE.Color(0xbfdbfe),
+      new THREE.Color(0xfde68a),
+    ];
+    for (let i = 0; i < count; i++) {
+      // Random direction on a far sphere shell.
+      const v = new THREE.Vector3(
+        Math.random() * 2 - 1,
+        Math.random() * 2 - 1,
+        Math.random() * 2 - 1,
+      )
+        .normalize()
+        .multiplyScalar(70 + Math.random() * 60);
+      positions.set([v.x, v.y, v.z], i * 3);
+      const color = palette[Math.floor(Math.random() * palette.length)]!;
+      colors.set([color.r, color.g, color.b], i * 3);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+    return new THREE.Points(
+      geo,
+      new THREE.PointsMaterial({
+        size: 0.55,
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.9,
+        depthWrite: false,
+        sizeAttenuation: true,
+      }),
+    );
+  }
+
+  private buildNebula(): THREE.Group {
+    const group = new THREE.Group();
+    const makeGlow = (color: number, pos: THREE.Vector3, scale: number) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 256;
+      const ctx = canvas.getContext("2d")!;
+      const gradient = ctx.createRadialGradient(128, 128, 0, 128, 128, 128);
+      const c = new THREE.Color(color);
+      gradient.addColorStop(0, `rgba(${c.r * 255},${c.g * 255},${c.b * 255},0.55)`);
+      gradient.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = gradient;
+      ctx.fillRect(0, 0, 256, 256);
+      const sprite = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: new THREE.CanvasTexture(canvas),
+          transparent: true,
+          opacity: 0.34,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        }),
+      );
+      sprite.position.copy(pos);
+      sprite.scale.setScalar(scale);
+      group.add(sprite);
+    };
+    makeGlow(0x0e7490, new THREE.Vector3(-38, 18, -55), 85);
+    makeGlow(0x4c1d95, new THREE.Vector3(42, -22, -60), 95);
+    makeGlow(0x155e75, new THREE.Vector3(8, 34, -70), 70);
+    return group;
+  }
+
+  /** Raycast pick: nearest cell under the pointer, or null. */
+  pickCell(
+    clientX: number,
+    clientY: number,
+    depth: number | null,
+  ): Vec3 | null {
+    const rect = this.canvas.getBoundingClientRect();
+    this.pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    this.pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    const hits = this.raycaster.intersectObjects(
+      this.battlefield.pickTargets(depth),
+      false,
+    );
+    if (hits.length === 0) return null;
+    return (hits[0]!.object.userData.coord as Vec3) ?? null;
+  }
+
+  sync(
+    state: Parameters<BattlefieldRenderer["sync"]>[0],
+    view: BattlefieldPresentation,
+  ): void {
+    this.battlefield.sync(state, view);
+  }
+
+  private animate = (): void => {
+    requestAnimationFrame(this.animate);
+    const now = performance.now();
+    const dt = Math.min((now - this.lastTime) / 1000, 0.1);
+    this.lastTime = now;
+    this.cameraController.update(dt);
+    this.effects.update(dt);
+    this.battlefield.update(now);
+    this.stars.rotation.y += dt * 0.004;
+    this.renderer.render(this.scene, this.camera);
+  };
+}
