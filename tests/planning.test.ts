@@ -27,7 +27,7 @@ describe("planning lifecycle", () => {
     const engine = battleEngine();
     const ship = engine.shipsOf("human")[0]!;
     expect(
-      engine.setOrder("human", { shipId: ship.id, type: "attack", target: { x: 9, y: 5, z: 2 } }).ok,
+      engine.setOrder("human", { shipId: ship.id, type: "attack", target: { x: 11, y: 5, z: 2 } }).ok,
     ).toBe(true);
     // Revision replaces, does not add.
     expect(
@@ -51,7 +51,7 @@ describe("planning lifecycle", () => {
       engine.setOrder("human", { shipId: "nope", type: "hold" }),
     ).toMatchObject({ ok: false, reason: "unknown-ship" });
     expect(
-      engine.setOrder("human", { shipId: own.id, type: "attack", target: { x: 14, y: 0, z: 0 } }),
+      engine.setOrder("human", { shipId: own.id, type: "attack", target: { x: 16, y: 0, z: 0 } }),
     ).toMatchObject({ ok: false, reason: "target-out-of-bounds" });
     // Unrestricted targeting: own zone and contested space are fine.
     expect(
@@ -87,7 +87,7 @@ describe("planning lifecycle", () => {
     const aiView = engine.visibleStateFor("ai");
     expect(aiView.planning?.ownOrders).toHaveLength(1);
     expect(aiView.planning?.round).toBe(1);
-    expect(aiView.planning?.planningDurationSeconds).toBe(30);
+    expect(aiView.planning?.planningDurationSeconds).toBe(120);
   });
 
   it("early submission by both resolves immediately and advances the round", () => {
@@ -135,7 +135,7 @@ describe("planning lifecycle", () => {
     const engine = new BattlefieldEngine({ seed: 1 });
     // Park one ship per side facing each other; others hold.
     engine.resetDeployment("ai");
-    engine.placeShip("ai-destroyer", { x: 9, y: 5, z: 2 }, orientationAlong("y"));
+    engine.placeShip("ai-destroyer", { x: 11, y: 5, z: 2 }, orientationAlong("y"));
     engine.randomizeRemaining("ai");
     engine.placeShip("human-destroyer", { x: 2, y: 5, z: 2 }, orientationAlong("y"));
     engine.randomizeRemaining("human");
@@ -144,8 +144,8 @@ describe("planning lifecycle", () => {
     // Both destroyers (2 health) blast each other's pivot twice via
     // two ships each: destroyer + cruiser orders.
     const orders: Array<["human" | "ai", string, { x: number; y: number; z: number }]> = [
-      ["human", "human-destroyer", { x: 9, y: 5, z: 2 }],
-      ["human", "human-cruiser", { x: 9, y: 5, z: 2 }],
+      ["human", "human-destroyer", { x: 11, y: 5, z: 2 }],
+      ["human", "human-cruiser", { x: 11, y: 5, z: 2 }],
       ["ai", "ai-destroyer", { x: 2, y: 5, z: 2 }],
       ["ai", "ai-cruiser", { x: 2, y: 5, z: 2 }],
     ];

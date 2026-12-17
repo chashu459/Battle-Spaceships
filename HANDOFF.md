@@ -69,10 +69,10 @@ tests/               battlefield (15), area-combat (15),
 
 ## Rules summary
 
-14×14×6 shared board (1,176 cells), zones human x0–4 / AI x9–13
-(sim-tuned: median game ~6 rounds). Fleet Carrier 5 / Battleship 4 /
+16×16×7 shared board (1,792 cells), zones human x0–5 / AI x10–15
+(sim-tuned: median game ~11 rounds at 16x16x7; was ~6 at 14x14x6). Fleet Carrier 5 / Battleship 4 /
 Cruiser 3 / Submarine 3 / Destroyer 2 footprint cells, pivot
-center-ish. 30s simultaneous planning, one hidden Attack/Hold order
+center-ish. 120s simultaneous planning, one hidden Attack/Hold order
 per living ship, revisable until submit, default Hold. 3×3×3 blast,
 unrestricted targeting, stacking damage, friendly fire. Destroyed
 ships explode around the pivot (radius: carrier/battleship 2,

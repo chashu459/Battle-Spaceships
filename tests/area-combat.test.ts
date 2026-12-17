@@ -122,7 +122,7 @@ describe("blast geometry and targeting", () => {
 
   it("clips at boundaries without wrapping", () => {
     expect(blastCells(DEFAULT_BATTLE_CONFIG, { x: 0, y: 0, z: 0 })).toHaveLength(8);
-    expect(blastCells(DEFAULT_BATTLE_CONFIG, { x: 13, y: 13, z: 5 })).toHaveLength(8);
+    expect(blastCells(DEFAULT_BATTLE_CONFIG, { x: 15, y: 15, z: 6 })).toHaveLength(8);
     expect(blastCells(DEFAULT_BATTLE_CONFIG, { x: 0, y: 5, z: 2 })).toHaveLength(18);
     for (const cell of blastCells(DEFAULT_BATTLE_CONFIG, { x: 0, y: 0, z: 0 })) {
       expect(cell.x).toBeGreaterThanOrEqual(0);
@@ -133,11 +133,11 @@ describe("blast geometry and targeting", () => {
     for (const target of [
       { x: 0, y: 0, z: 0 },
       { x: 5, y: 5, z: 2 },
-      { x: 13, y: 13, z: 5 },
+      { x: 15, y: 15, z: 6 },
     ]) {
       expect(isValidTarget(DEFAULT_BATTLE_CONFIG, target)).toBe(true);
     }
-    expect(isValidTarget(DEFAULT_BATTLE_CONFIG, { x: 14, y: 0, z: 0 })).toBe(false);
+    expect(isValidTarget(DEFAULT_BATTLE_CONFIG, { x: 16, y: 0, z: 0 })).toBe(false);
     expect(isValidTarget(DEFAULT_BATTLE_CONFIG, { x: 0, y: 0, z: -1 })).toBe(false);
   });
 });
@@ -215,7 +215,7 @@ describe("area attack resolution", () => {
   it("destroyed ship explodes with radius by type and can chain", () => {
     const engine = new BattlefieldEngine({ seed: 1 });
     // Two AI ships parked adjacent in their zone; human fleet far away.
-    engine.placeShip("ai-destroyer", { x: 9, y: 5, z: 2 }, orientationAlong("y"));
+    engine.placeShip("ai-destroyer", { x: 11, y: 5, z: 2 }, orientationAlong("y"));
     engine.placeShip("ai-cruiser", { x: 10, y: 5, z: 2 }, orientationAlong("y"));
     engine.randomizeRemaining("human");
     // Note: other AI ships unplaced; resolver only needs placed ones.
@@ -227,14 +227,14 @@ describe("area attack resolution", () => {
     // blast covers both its cells); its radius-1 explosion then hits
     // the adjacent cruiser.
     const result = resolveAreaAttacks(engine.state, [
-      { attacker: "human", target: { x: 9, y: 5, z: 2 } },
-      { attacker: "human", target: { x: 9, y: 5, z: 2 } },
+      { attacker: "human", target: { x: 11, y: 5, z: 2 } },
+      { attacker: "human", target: { x: 11, y: 5, z: 2 } },
     ]);
     expect(result.destroyedShipIds).toContain(destroyer.id);
     const explosion = result.explosions.find((e) => e.shipId === destroyer.id);
     expect(explosion).toBeDefined();
     expect(explosion!.radius).toBe(1);
-    expect(explosion!.center).toEqual({ x: 9, y: 5, z: 2 });
+    expect(explosion!.center).toEqual({ x: 11, y: 5, z: 2 });
     expect(shipHealth(engine.state, cruiser)).toBeLessThan(cruiserHealthBefore);
     // The explosion tells the attacker the ship is destroyed: its
     // cells are wreck knowledge, and the destroyed count updates.

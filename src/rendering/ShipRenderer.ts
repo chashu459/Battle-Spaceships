@@ -3,7 +3,7 @@ import type { BattleConfig } from "../game/BattleConfig";
 import type { VisibleShip } from "../game/PlayerKnowledge";
 import type { Vec3 } from "../game/types";
 import { CELL_SPACING, cellToWorld } from "./coordinates";
-import { COLORS, glowMaterial, hullMaterial } from "./Materials";
+import { COLORS, glowMaterial, hullMaterial, makeLabel } from "./Materials";
 
 export type ShipPalette = "friendly" | "preview-valid" | "preview-invalid";
 
@@ -41,8 +41,10 @@ export function buildShipGroup(
             ? 0x7f1d1d
             : isDamaged
               ? COLORS.hit
-              : COLORS.friendly,
-          ship.destroyed ? 0.25 : isDamaged ? 0.55 : selected ? 0.38 : 0.22,
+              : selected
+                ? COLORS.selected
+                : COLORS.friendly,
+          ship.destroyed ? 0.25 : isDamaged ? 0.55 : selected ? 0.65 : 0.22,
         );
     const segment = new THREE.Mesh(
       new THREE.BoxGeometry(
@@ -85,6 +87,33 @@ export function buildShipGroup(
     ring.position.copy(pivotPos);
     ring.rotation.x = Math.PI / 2.6;
     group.add(core, ring);
+  }
+
+  // Selected ship: bright bounding outline + name label so it is
+  // unmistakable at any zoom or slice.
+  if (selected && ship.cells.length > 0) {
+    const box = new THREE.Box3();
+    for (const cell of ship.cells) {
+      box.expandByPoint(cellToWorld(cell, config));
+    }
+    box.expandByScalar(CELL_SPACING * 0.62);
+    const size = box.getSize(new THREE.Vector3());
+    const center = box.getCenter(new THREE.Vector3());
+    const outline = new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.BoxGeometry(size.x, size.y, size.z)),
+      new THREE.LineBasicMaterial({
+        color: COLORS.selected,
+        transparent: true,
+        opacity: 1,
+      }),
+    );
+    outline.position.copy(center);
+    outline.name = "selected-outline";
+    group.add(outline);
+    const label = makeLabel(ship.name.toUpperCase(), "#fde68a");
+    label.scale.set(3.0, 0.75, 1);
+    label.position.set(center.x, box.max.y + CELL_SPACING * 0.55, center.z);
+    group.add(label);
   }
   return group;
 }

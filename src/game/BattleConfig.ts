@@ -31,14 +31,14 @@ export interface BattleConfig {
 }
 
 export const DEFAULT_BATTLE_CONFIG: BattleConfig = {
-  board: { width: 14, height: 14, depth: 6 },
+  board: { width: 16, height: 16, depth: 7 },
   deploymentZones: {
-    human: { min: { x: 0, y: 0, z: 0 }, max: { x: 4, y: 13, z: 5 } },
-    ai: { min: { x: 9, y: 0, z: 0 }, max: { x: 13, y: 13, z: 5 } },
+    human: { min: { x: 0, y: 0, z: 0 }, max: { x: 5, y: 15, z: 6 } },
+    ai: { min: { x: 10, y: 0, z: 0 }, max: { x: 15, y: 15, z: 6 } },
   },
   fleet: DEFAULT_FLEET,
   blast: { width: 3, height: 3, depth: 3 },
-  planningDurationSeconds: 30,
+  planningDurationSeconds: 120,
   chainReactions: true,
 };
 

@@ -1,5 +1,5 @@
 import type { Axis, Vec3 } from "../game/types";
-import { formatCoord, layerLabel } from "../rendering/coordinates";
+import { formatCoord } from "../rendering/coordinates";
 
 export interface ShipRow {
   id: string;
@@ -29,8 +29,10 @@ export interface HudModel {
   enemyShipsDestroyed: number;
   enemyShipsTotal: number;
   log: string[];
-  depth: number | null;
-  boardDepth: number;
+  /** The two selected targeting-plane axes; the third is fixed. */
+  targetAxes: Axis[];
+  sliceIndex: number | null;
+  boardDims: { x: number; y: number; z: number };
   outcome: "human" | "ai" | "draw" | null;
   soundOn: boolean;
 }
@@ -46,7 +48,8 @@ export interface HudCallbacks {
   onHold: () => void;
   onSubmitOrders: () => void;
   onDifficulty: (difficulty: "random" | "sweep") => void;
-  onDepth: (depth: number | null) => void;
+  onToggleTargetAxis: (axis: Axis) => void;
+  onSliceIndex: (index: number | null) => void;
   onResetCamera: () => void;
   onNewGame: () => void;
   onToggleSound: () => void;
@@ -84,7 +87,8 @@ export class HUD {
         case "start-battle": this.callbacks.onStartBattle(); break;
         case "hold": this.callbacks.onHold(); break;
         case "submit": this.callbacks.onSubmitOrders(); break;
-        case "depth": this.callbacks.onDepth(value === "all" ? null : Number(value)); break;
+        case "target-axis": this.callbacks.onToggleTargetAxis(value as Axis); break;
+        case "slice-index": this.callbacks.onSliceIndex(value === "all" ? null : Number(value)); break;
         case "reset-camera": this.callbacks.onResetCamera(); break;
         case "new-game": this.callbacks.onNewGame(); break;
         case "toggle-sound": this.callbacks.onToggleSound(); break;
@@ -199,10 +203,20 @@ export class HUD {
             <div class="row"><button data-action="new-game">New game</button></div>
           </div>`;
 
-    const depthButtons = [
-      `<button class="seg ${model.depth === null ? "active" : ""}" data-action="depth" data-value="all">All layers</button>`,
-      ...Array.from({ length: model.boardDepth }, (_, z) =>
-        `<button class="seg ${model.depth === z ? "active" : ""}" data-action="depth" data-value="${z}">${layerLabel(z, model.boardDepth)}</button>`,
+    const fixedAxis = (["x", "y", "z"] as Axis[]).find(
+      (axis) => !model.targetAxes.includes(axis),
+    )!;
+    const axisButtons = (["x", "y", "z"] as Axis[])
+      .map(
+        (axis) =>
+          `<button class="seg ${model.targetAxes.includes(axis) ? "active" : ""}" data-action="target-axis" data-value="${axis}" title="Toggle ${axis.toUpperCase()} in targeting plane">${axis.toUpperCase()}</button>`,
+      )
+      .join("");
+    const layerCount = model.boardDims[fixedAxis];
+    const layerButtons = [
+      `<button class="seg ${model.sliceIndex === null ? "active" : ""}" data-action="slice-index" data-value="all">All</button>`,
+      ...Array.from({ length: layerCount }, (_, i) =>
+        `<button class="seg ${model.sliceIndex === i ? "active" : ""}" data-action="slice-index" data-value="${i}">${i}</button>`,
       ),
     ].join("");
 
@@ -222,8 +236,8 @@ export class HUD {
       <div class="pill top-right"><button data-action="toggle-sound" title="Toggle sound">${model.soundOn ? "♪ Sound" : "♪ Muted"}</button><button data-action="reset-camera" title="Reset camera">⌂ Camera</button></div>
       ${panel}
       <div class="pill coord-badge">—</div>
-      <div class="pill depth-bar"><span class="depth-label">Depth</span>${depthButtons}</div>
-      <div class="hint">Drag orbit · scroll zoom · right-drag roll · click select/target · R rotate axis · 0–6 depth · Enter confirm/submit · Esc cancel</div>
+      <div class="pill depth-bar"><span class="depth-label">Target plane</span>${axisButtons}<span class="depth-label">${fixedAxis.toUpperCase()}=</span>${layerButtons}</div>
+      <div class="hint">Drag orbit · scroll zoom · right-drag roll · click select/target · R rotate ship · Tab cycle target plane · [ ] layer · 0 all layers · Enter confirm/submit · Esc cancel</div>
       ${banner}
     `;
     this.coordEl = this.root.querySelector(".coord-badge");

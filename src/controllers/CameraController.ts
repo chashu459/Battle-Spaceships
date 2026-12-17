@@ -28,7 +28,7 @@ export class CameraController {
   private transition: CameraTransition | null = null;
 
   static readonly DEFAULT_DIR = new THREE.Vector3(0.62, 0.42, 1).normalize();
-  static readonly DEFAULT_DISTANCE = 25;
+  static readonly DEFAULT_DISTANCE = 29;
 
   constructor(
     camera: THREE.PerspectiveCamera,

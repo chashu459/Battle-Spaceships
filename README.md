@@ -1,8 +1,8 @@
 # Space Battleship
 
 A browser-based, three-dimensional simultaneous-turn space combat
-game. Both fleets share one 14×14×6 battlefield; each round you and
-the AI secretly plan one order per ship in 30 seconds, then all
+game. Both fleets share one 16×16×7 battlefield; each round you and
+the AI secretly plan one order per ship in 2 minutes, then all
 3×3×3 area attacks resolve together. Destroyed ships explode —
 radius by ship type — and can chain into their neighbours.
 
@@ -39,13 +39,13 @@ npm run build      # typecheck + production build
 
 ## Rules
 
-- Battlefield: 14 (x) × 14 (y) × 6 (z) = 1,176 cells, shared.
-  Deployment zones: you x 0–4, enemy x 9–13; middle is contested.
+- Battlefield: 14 (x) × 14 (y) × 6 (z) = 1,792 cells, shared.
+  Deployment zones: you x 0–5, enemy x 10–15; middle is contested.
 - Fleet: Carrier 5, Battleship 4, Cruiser 3, Submarine 3, Destroyer 2
   (footprint cells; each ship has a pivot/engine node, placement and
   rotation are around the pivot). Ships may touch, cannot overlap,
   and must deploy entirely inside their zone. They do not move (yet).
-- Each round: 30-second planning, one hidden Attack/Hold order per
+- Each round: 2-minute planning, one hidden Attack/Hold order per
   living ship, revisable until you submit. Both submit early or the
   timer expires, then everything resolves simultaneously — a ship
   destroyed this round still fires its committed attack.
@@ -72,6 +72,6 @@ npm run build      # typecheck + production build
 - Planning: select a ship (panel or click it), click a target cell to
   order an attack (hover shows the blast volume + friendly-fire
   warning), Hold button for hold, Submit orders (or Enter) when ready.
-- Depth selector isolates one z-layer (`0` = all, `1`–`6` = layers).
+- Targeting system: select two axes to define the aiming plane (highlighted grid); aiming locks to that plane at the chosen fixed-axis layer (`Tab` cycles planes, `[`/`]` step layers, `0` = all). Coordinate ticks label every axis.
 
 See `HANDOFF.md` for architecture and extension points.

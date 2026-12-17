@@ -107,7 +107,7 @@ describe("AI targeting planner", () => {
       expect(order.type).toBe("attack");
       if (order.type === "attack") {
         expect(order.target.x).toBeGreaterThanOrEqual(0);
-        expect(order.target.x).toBeLessThan(14);
+        expect(order.target.x).toBeLessThan(16);
       }
     }
   });
@@ -131,9 +131,9 @@ describe("AI targeting planner", () => {
     const view = engine.visibleStateFor("ai");
     // Mark the entire human zone as wreck except one unknown pocket.
     const knowledge: Record<string, "wreck"> = {};
-    for (let x = 0; x <= 4; x++)
-      for (let y = 0; y < 14; y++)
-        for (let z = 0; z < 6; z++) knowledge[coordKey({ x, y, z })] = "wreck";
+    for (let x = 0; x <= 5; x++)
+      for (let y = 0; y < 16; y++)
+        for (let z = 0; z < 7; z++) knowledge[coordKey({ x, y, z })] = "wreck";
     for (let x = 0; x <= 2; x++)
       for (let y = 0; y <= 2; y++)
         for (let z = 0; z <= 2; z++) delete knowledge[coordKey({ x, y, z })];

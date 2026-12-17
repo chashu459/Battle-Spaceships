@@ -32,15 +32,15 @@ import { coordKey, type Vec3 } from "../src/game/types";
 const key = (c: Vec3) => coordKey(c);
 
 describe("config and footprint definitions", () => {
-  it("defaults to 14x14x6, opposite zones, 17-cell fleet, 3x3x3 blast, 30s planning", () => {
+  it("defaults to 16x16x7, opposite zones, 17-cell fleet, 3x3x3 blast, 120s planning", () => {
     const config = DEFAULT_BATTLE_CONFIG;
-    expect(config.board).toEqual({ width: 14, height: 14, depth: 6 });
-    expect(config.board.width * config.board.height * config.board.depth).toBe(1176);
-    expect(config.deploymentZones.human.max.x).toBe(4);
-    expect(config.deploymentZones.ai.min.x).toBe(9);
+    expect(config.board).toEqual({ width: 16, height: 16, depth: 7 });
+    expect(config.board.width * config.board.height * config.board.depth).toBe(1792);
+    expect(config.deploymentZones.human.max.x).toBe(5);
+    expect(config.deploymentZones.ai.min.x).toBe(10);
     expect(config.fleet.map((s) => s.footprint.length)).toEqual([5, 4, 3, 3, 2]);
     expect(config.blast).toEqual({ width: 3, height: 3, depth: 3 });
-    expect(config.planningDurationSeconds).toBe(30);
+    expect(config.planningDurationSeconds).toBe(120);
   });
 
   it("supports irregular 2-D and 3-D footprints", () => {
@@ -117,16 +117,16 @@ describe("orientation and transformed footprints", () => {
 });
 
 describe("deployment validation", () => {
-  it("carrier fits along X only exactly spanning the 5-wide zone", () => {
+  it("carrier fits along X within the 6-wide zone", () => {
     const engine = new BattlefieldEngine({ seed: 1 });
-    // Pivot at x=2: cells span x 0..4, exactly the zone.
+    // Pivot at x=2: cells span x 0..4, inside the 6-wide zone.
     expect(
       engine.previewDeployment("human-carrier", { x: 2, y: 0, z: 0 }, orientationAlong("x")).ok,
     ).toBe(true);
-    // Pivot at x=3: cells span x 1..5, one past the zone.
+    // Pivot at x=4: cells span x 2..6, one past the zone.
     const alongX = engine.previewDeployment(
       "human-carrier",
-      { x: 3, y: 0, z: 0 },
+      { x: 4, y: 0, z: 0 },
       orientationAlong("x"),
     );
     expect(alongX).toMatchObject({ ok: false, reason: "outside-deployment-zone" });
@@ -147,7 +147,7 @@ describe("deployment validation", () => {
       engine.previewDeployment("human-destroyer", { x: 9, y: 0, z: 0 }, orientationAlong("y")),
     ).toMatchObject({ ok: false, reason: "outside-deployment-zone" });
     expect(
-      engine.previewDeployment("human-destroyer", { x: 0, y: 13, z: 0 }, orientationAlong("y")),
+      engine.previewDeployment("human-destroyer", { x: 0, y: 15, z: 0 }, orientationAlong("y")),
     ).toMatchObject({ ok: false, reason: "out-of-bounds" });
 
     expect(

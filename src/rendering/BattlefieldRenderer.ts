@@ -1,14 +1,15 @@
 import * as THREE from "three";
 import type { BattleConfig } from "../game/BattleConfig";
 import type { VisibleShip, VisibleState } from "../game/PlayerKnowledge";
-import { coordKey, type Vec3 } from "../game/types";
+import { coordKey, type Axis, type Vec3 } from "../game/types";
 import { CELL_SPACING, cellToWorld } from "./coordinates";
 import { GridRenderer, type CellVisual } from "./GridRenderer";
 import { COLORS } from "./Materials";
 import { buildShipGroup, disposeGroup, type ShipPalette } from "./ShipRenderer";
 
 export interface BattlefieldPresentation {
-  depth: number | null;
+  sliceAxis: Axis;
+  sliceIndex: number | null;
   hovered: Vec3 | null;
   selected: Vec3 | null;
   selectedShipId: string | null;
@@ -24,7 +25,8 @@ export interface BattlefieldPresentation {
 }
 
 export const EMPTY_PRESENTATION: BattlefieldPresentation = {
-  depth: null,
+  sliceAxis: "z",
+  sliceIndex: null,
   hovered: null,
   selected: null,
   selectedShipId: null,
@@ -58,8 +60,8 @@ export class BattlefieldRenderer {
     this.group.add(this.grid.group, this.shipGroup, this.overlayGroup);
   }
 
-  pickTargets(depth: number | null): THREE.Object3D[] {
-    this.grid.setDepth(depth);
+  pickTargets(axis: Axis, index: number | null): THREE.Object3D[] {
+    this.grid.setSlice(axis, index);
     return this.grid.pickTargets();
   }
 
@@ -68,7 +70,7 @@ export class BattlefieldRenderer {
   }
 
   sync(view: VisibleState, presentation: BattlefieldPresentation): void {
-    this.grid.setDepth(presentation.depth);
+    this.grid.setSlice(presentation.sliceAxis, presentation.sliceIndex);
     this.syncCells(view, presentation);
     this.syncShips(view, presentation);
     this.syncOverlays(view, presentation);
@@ -103,14 +105,28 @@ export class BattlefieldRenderer {
       else set(cell, COLORS.miss, 0.22, COLORS.miss, 0.45);
     }
 
-    // Faint dots over unexplored enemy-zone cells (search space).
+    // Base layer over the ENTIRE grid: faint dot per unexplored
+    // cell (enemy zone slightly stronger), and when a slice layer
+    // is active every cell in that layer gets a visible fill so the
+    // layer reads across your zone, contested space, and enemy zone.
     const enemyZone = this.config.deploymentZones.ai;
-    for (let x = enemyZone.min.x; x <= enemyZone.max.x; x++)
-      for (let y = enemyZone.min.y; y <= enemyZone.max.y; y++)
-        for (let z = enemyZone.min.z; z <= enemyZone.max.z; z++) {
+    const { width, height, depth } = this.config.board;
+    for (let x = 0; x < width; x++)
+      for (let y = 0; y < height; y++)
+        for (let z = 0; z < depth; z++) {
           const cell = { x, y, z };
-          if (!visuals.has(coordKey(cell))) {
+          if (visuals.has(coordKey(cell))) continue;
+          const inSlice =
+            presentation.sliceIndex !== null &&
+            cell[presentation.sliceAxis] === presentation.sliceIndex;
+          const inEnemy =
+            x >= enemyZone.min.x && x <= enemyZone.max.x;
+          if (inSlice) {
+            set(cell, COLORS.gridBright, 0.5, COLORS.gridBright, 0.4);
+          } else if (inEnemy) {
             set(cell, COLORS.enemy, 0.1, COLORS.enemy, 0.28);
+          } else {
+            set(cell, COLORS.grid, 0.08, COLORS.grid, 0.2);
           }
         }
 

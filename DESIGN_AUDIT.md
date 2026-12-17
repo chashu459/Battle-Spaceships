@@ -101,7 +101,7 @@ area-based design. No code changed in this phase.
 covers up to 27 cells, so a given enemy cell has roughly a
 one-in-three chance of being covered per round by untargeted fire,
 rising sharply once hits localize ships. Expect games of roughly
-4–8 rounds — a few minutes at 30s planning — versus ~78 rounds
+4–8 rounds — a few minutes at 120s planning — versus ~78 rounds
 simulated for classic one-shot. This design fixes the pacing
 problem the salvo idea was aimed at, more interestingly.
 

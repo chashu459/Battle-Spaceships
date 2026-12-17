@@ -3,7 +3,7 @@ import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment
 import { CameraController } from "../controllers/CameraController";
 import type { BattleConfig } from "../game/BattleConfig";
 import type { VisibleState } from "../game/PlayerKnowledge";
-import type { Vec3 } from "../game/types";
+import type { Axis, Vec3 } from "../game/types";
 import {
   BattlefieldRenderer,
   type BattlefieldPresentation,
@@ -137,14 +137,15 @@ export class SceneManager {
   pickCell(
     clientX: number,
     clientY: number,
-    depth: number | null,
+    sliceAxis: Axis,
+    sliceIndex: number | null,
   ): Vec3 | null {
     const rect = this.canvas.getBoundingClientRect();
     this.pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
     this.pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
     this.raycaster.setFromCamera(this.pointer, this.camera);
     const hits = this.raycaster.intersectObjects(
-      this.battlefield.pickTargets(depth),
+      this.battlefield.pickTargets(sliceAxis, sliceIndex),
       false,
     );
     if (hits.length === 0 || hits[0]!.instanceId === undefined) return null;

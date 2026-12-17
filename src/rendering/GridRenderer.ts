@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { BattleConfig } from "../game/BattleConfig";
-import { coordKey, type Vec3 } from "../game/types";
-import { CELL_SPACING, cellToWorld, layerLabel } from "./coordinates";
+import { coordKey, type Axis, type Vec3 } from "../game/types";
+import { CELL_SPACING, cellToWorld } from "./coordinates";
 import { COLORS, makeLabel } from "./Materials";
 
 /**
@@ -28,7 +28,9 @@ export class GridRenderer {
   private readonly markers: THREE.InstancedMesh;
   private readonly pickMesh: THREE.InstancedMesh;
   private readonly dummy = new THREE.Object3D();
-  private depth: number | null = null;
+  private sliceAxis: Axis = "z";
+  private sliceIndex: number | null = null;
+  private slicePlane: THREE.Group | null = null;
 
   constructor(config: BattleConfig) {
     this.config = config;
@@ -150,31 +152,52 @@ export class GridRenderer {
   private buildLabels(): THREE.Group {
     const group = new THREE.Group();
     const { width, height, depth } = this.config.board;
-    for (let z = 0; z < depth; z++) {
-      const label = makeLabel(layerLabel(z, depth));
-      const pos = cellToWorld({ x: 0, y: 0, z }, this.config);
-      label.position.set(
-        pos.x - CELL_SPACING * 1.3,
-        pos.y - CELL_SPACING * (0.6 + (z % 2) * 0.55),
-        pos.z,
-      );
+    const tick = (text: string, pos: THREE.Vector3, color = "#a5f3fc") => {
+      const label = makeLabel(text, color);
+      label.scale.set(1.05, 0.4, 1);
+      label.position.copy(pos);
       group.add(label);
+    };
+    // X ticks along the bottom-front edge, Y up the left-front edge,
+    // Z along the bottom-left edge: a readable coordinate system.
+    for (let x = 0; x < width; x++) {
+      const pos = cellToWorld({ x, y: 0, z: depth - 1 }, this.config);
+      tick(String(x), new THREE.Vector3(pos.x, pos.y - CELL_SPACING * 0.95, pos.z));
     }
-    const xLabel = makeLabel("X →");
-    const xPos = cellToWorld({ x: width - 1, y: 0, z: depth - 1 }, this.config);
-    xLabel.position.set(xPos.x, xPos.y - CELL_SPACING * 1.2, xPos.z);
-    const yLabel = makeLabel("Y ↑");
-    const yPos = cellToWorld({ x: 0, y: height - 1, z: depth - 1 }, this.config);
-    yLabel.position.set(yPos.x - CELL_SPACING * 1.2, yPos.y, yPos.z);
-    group.add(xLabel, yLabel);
+    for (let y = 0; y < height; y++) {
+      const pos = cellToWorld({ x: 0, y, z: depth - 1 }, this.config);
+      tick(String(y), new THREE.Vector3(pos.x - CELL_SPACING * 0.95, pos.y, pos.z));
+    }
+    for (let z = 0; z < depth; z++) {
+      const pos = cellToWorld({ x: 0, y: 0, z }, this.config);
+      tick(
+        String(z),
+        new THREE.Vector3(
+          pos.x - CELL_SPACING * 0.95,
+          pos.y - CELL_SPACING * (0.95 + (z % 2) * 0.4),
+          pos.z,
+        ),
+        "#5eead4",
+      );
+    }
+    const axisTitle = (text: string, cell: Vec3, offset: THREE.Vector3) => {
+      const label = makeLabel(text, "#a5f3fc");
+      label.scale.set(1.1, 0.42, 1);
+      label.position.copy(cellToWorld(cell, this.config)).add(offset);
+      group.add(label);
+    };
+    axisTitle("X →", { x: width - 1, y: 0, z: depth - 1 }, new THREE.Vector3(1.2, -1.9, 0));
+    axisTitle("Y ↑", { x: 0, y: height - 1, z: depth - 1 }, new THREE.Vector3(-1.9, 0.6, 0));
+    axisTitle("Z ⤢", { x: 0, y: 0, z: 0 }, new THREE.Vector3(-1.9, -1.9, 0));
     return group;
   }
 
   private layoutPickMesh(): void {
     this.cells.forEach((cell, i) => {
-      const inDepth = this.depth === null || cell.z === this.depth;
+      const inSlice =
+        this.sliceIndex === null || cell[this.sliceAxis] === this.sliceIndex;
       this.dummy.position.copy(cellToWorld(cell, this.config));
-      this.dummy.scale.setScalar(inDepth ? CELL_SPACING : 0.0001);
+      this.dummy.scale.setScalar(inSlice ? CELL_SPACING : 0.0001);
       this.dummy.rotation.set(0, 0, 0);
       this.dummy.updateMatrix();
       this.pickMesh.setMatrixAt(i, this.dummy.matrix);
@@ -182,10 +205,99 @@ export class GridRenderer {
     this.pickMesh.instanceMatrix.needsUpdate = true;
   }
 
-  setDepth(depth: number | null): void {
-    if (depth === this.depth) return;
-    this.depth = depth;
+  setSlice(axis: Axis, index: number | null): void {
+    if (axis === this.sliceAxis && index === this.sliceIndex) return;
+    this.sliceAxis = axis;
+    this.sliceIndex = index;
     this.layoutPickMesh();
+    this.rebuildSlicePlane();
+  }
+
+  /** Translucent plane + border marking the active slice layer. */
+  private rebuildSlicePlane(): void {
+    if (this.slicePlane) {
+      this.group.remove(this.slicePlane);
+      this.slicePlane = null;
+    }
+    if (this.sliceIndex === null) return;
+    const { width, height, depth } = this.config.board;
+    const dims = { x: width, y: height, z: depth };
+    const size = new THREE.Vector3(
+      dims.x * CELL_SPACING,
+      dims.y * CELL_SPACING,
+      dims.z * CELL_SPACING,
+    );
+    size[this.sliceAxis] = CELL_SPACING;
+    const centerCell: Vec3 = {
+      x: (width - 1) / 2,
+      y: (height - 1) / 2,
+      z: (depth - 1) / 2,
+    };
+    centerCell[this.sliceAxis] = this.sliceIndex;
+    const center = cellToWorld(centerCell, this.config);
+    const geometry = new THREE.BoxGeometry(size.x, size.y, size.z);
+    const plane = new THREE.Mesh(
+      geometry,
+      new THREE.MeshBasicMaterial({
+        color: COLORS.gridBright,
+        transparent: true,
+        opacity: 0.05,
+        depthWrite: false,
+      }),
+    );
+    plane.position.copy(center);
+    const edges = new THREE.LineSegments(
+      new THREE.EdgesGeometry(geometry),
+      new THREE.LineBasicMaterial({
+        color: COLORS.gridBright,
+        transparent: true,
+        opacity: 0.85,
+      }),
+    );
+    edges.position.copy(center);
+
+    // Highlighted aiming grid: lines along the two selected plane
+    // axes at every coordinate, so the locked aiming plane reads as
+    // a graph-paper grid. Aiming picks only cells in this plane.
+    const planeAxes = (["x", "y", "z"] as Axis[]).filter(
+      (axis) => axis !== this.sliceAxis,
+    );
+    const [axisA, axisB] = planeAxes as [Axis, Axis];
+    const linePositions: number[] = [];
+    const cellAt = (a: number, b: number): Vec3 => {
+      const cell: Vec3 = { x: 0, y: 0, z: 0 };
+      cell[this.sliceAxis] = this.sliceIndex as number;
+      cell[axisA] = a;
+      cell[axisB] = b;
+      return cell;
+    };
+    for (let a = 0; a < dims[axisA]; a++) {
+      const from = cellToWorld(cellAt(a, 0), this.config);
+      const to = cellToWorld(cellAt(a, dims[axisB] - 1), this.config);
+      linePositions.push(from.x, from.y, from.z, to.x, to.y, to.z);
+    }
+    for (let b = 0; b < dims[axisB]; b++) {
+      const from = cellToWorld(cellAt(0, b), this.config);
+      const to = cellToWorld(cellAt(dims[axisA] - 1, b), this.config);
+      linePositions.push(from.x, from.y, from.z, to.x, to.y, to.z);
+    }
+    const gridGeo = new THREE.BufferGeometry();
+    gridGeo.setAttribute(
+      "position",
+      new THREE.Float32BufferAttribute(linePositions, 3),
+    );
+    const aimingGrid = new THREE.LineSegments(
+      gridGeo,
+      new THREE.LineBasicMaterial({
+        color: COLORS.selected,
+        transparent: true,
+        opacity: 0.4,
+        depthWrite: false,
+      }),
+    );
+    this.slicePlane = new THREE.Group();
+    this.slicePlane.add(plane, edges, aimingGrid);
+    this.group.add(this.slicePlane);
   }
 
   pickTargets(): THREE.Object3D[] {
@@ -201,7 +313,8 @@ export class GridRenderer {
     this.cells.forEach((cell, i) => {
       const visual = visuals.get(coordKey(cell));
       const center = cellToWorld(cell, this.config);
-      const dimmed = this.depth !== null && cell.z !== this.depth;
+      const dimmed =
+        this.sliceIndex !== null && cell[this.sliceAxis] !== this.sliceIndex;
 
       this.dummy.position.copy(center);
       this.dummy.rotation.set(0, 0, 0);

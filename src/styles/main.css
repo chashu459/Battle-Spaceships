@@ -127,7 +127,8 @@ select {
 
 .log { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.5; color: #bae6fd; }
 
-.depth-bar { bottom: 14px; left: 50%; transform: translateX(-50%); }
+.depth-bar { bottom: 14px; left: 50%; transform: translateX(-50%); max-width: 96vw; flex-wrap: wrap; justify-content: center; border-radius: 18px; }
+.depth-bar button { padding: 4px 8px; font-size: 13px; }
 .depth-label { color: #7dd3fc; font-size: 13px; margin-right: 2px; }
 .coord-badge { bottom: 14px; left: 14px; font-variant-numeric: tabular-nums; color: #a5f3fc; }
 .hint {

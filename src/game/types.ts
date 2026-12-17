@@ -6,7 +6,7 @@
  *   x: left -> right   (human zone low x, AI zone high x)
  *   y: bottom -> top   (vertical)
  *   z: back -> front   (depth; highest z nearest the default camera)
- * Board dimensions come from BattleConfig (default 14x14x6).
+ * Board dimensions come from BattleConfig (default 16x16x7).
  */
 
 export interface Vec3 {

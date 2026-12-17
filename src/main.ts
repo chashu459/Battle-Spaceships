@@ -29,7 +29,16 @@ class App {
   private readonly hud: HUD;
   private readonly sound = new SoundManager();
 
-  private depth: number | null = null;
+  /** Targeting plane: the two selected axes; aiming locks to the
+   *  plane they span at the fixed third-axis layer. */
+  private targetAxes: Axis[] = ["x", "y"];
+  private sliceIndex: number | null = null;
+
+  private get fixedAxis(): Axis {
+    return (["x", "y", "z"] as Axis[]).find(
+      (axis) => !this.targetAxes.includes(axis),
+    )!;
+  }
   private hovered: Vec3 | null = null;
   private selected: Vec3 | null = null;
   private selectedShipId: string | null = null;
@@ -77,8 +86,16 @@ class App {
         this.difficulty = difficulty;
         this.ai = new SimultaneousAI(difficulty);
       },
-      onDepth: (depth) => {
-        this.depth = depth;
+      onToggleTargetAxis: (axis) => {
+        if (this.targetAxes.includes(axis)) return;
+        // Keep exactly two: the newly picked axis replaces the
+        // least-recently selected one.
+        this.targetAxes = [this.targetAxes[1]!, axis];
+        this.sliceIndex = null;
+        this.refresh();
+      },
+      onSliceIndex: (index) => {
+        this.sliceIndex = index;
         this.refresh();
       },
       onResetCamera: () => this.scene.cameraController.reset(),
@@ -92,7 +109,7 @@ class App {
 
     new InputController(
       canvas,
-      (x, y) => this.scene.pickCell(x, y, this.depth),
+      (x, y) => this.scene.pickCell(x, y, this.fixedAxis, this.sliceIndex),
       {
         onHover: (cell) => {
           this.hovered = cell;
@@ -421,9 +438,29 @@ class App {
       const axes: Axis[] = ["x", "y", "z"];
       this.orientation = axes[(axes.indexOf(this.orientation) + 1) % 3]!;
       this.refresh();
-    } else if (event.key >= "0" && event.key <= "6") {
-      const n = Number(event.key);
-      this.depth = n === 0 ? null : Math.min(n - 1, this.engine.config.board.depth - 1);
+    } else if (event.key === "Tab") {
+      event.preventDefault();
+      const planes: Axis[][] = [["x", "y"], ["x", "z"], ["y", "z"]];
+      const current = planes.findIndex(
+        (plane) =>
+          plane[0] === this.targetAxes[0] && plane[1] === this.targetAxes[1],
+      );
+      this.targetAxes = planes[(current + 1) % planes.length]!;
+      this.sliceIndex = null;
+      this.refresh();
+    } else if (event.key === "[" || event.key === "]") {
+      const dims = {
+        x: this.engine.config.board.width,
+        y: this.engine.config.board.height,
+        z: this.engine.config.board.depth,
+      };
+      const count = dims[this.fixedAxis];
+      const current = this.sliceIndex ?? (event.key === "]" ? -1 : count);
+      const next = current + (event.key === "]" ? 1 : -1);
+      this.sliceIndex = next < 0 || next >= count ? null : next;
+      this.refresh();
+    } else if (event.key === "0") {
+      this.sliceIndex = null;
       this.refresh();
     } else if (event.key === "Escape") {
       this.selected = null;
@@ -473,7 +510,8 @@ class App {
 
     return {
       ...EMPTY_PRESENTATION,
-      depth: this.depth,
+      sliceAxis: this.fixedAxis,
+      sliceIndex: this.sliceIndex,
       hovered: this.hovered,
       selected: this.selected,
       selectedShipId: this.selectedShipId,
@@ -555,8 +593,13 @@ class App {
       enemyShipsDestroyed: view.enemyShipsDestroyed,
       enemyShipsTotal: this.engine.config.fleet.length,
       log: this.log,
-      depth: this.depth,
-      boardDepth: this.engine.config.board.depth,
+      targetAxes: this.targetAxes,
+      sliceIndex: this.sliceIndex,
+      boardDims: {
+        x: this.engine.config.board.width,
+        y: this.engine.config.board.height,
+        z: this.engine.config.board.depth,
+      },
       outcome: this.engine.outcome,
       soundOn: this.sound.enabled,
     };
