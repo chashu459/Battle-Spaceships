@@ -447,13 +447,14 @@ class App {
       this.orientation = axes[(axes.indexOf(this.orientation) + 1) % 3]!;
       this.refresh();
     } else if (["w", "a", "s", "d", "c", "v"].includes(event.key.toLowerCase())) {
-      // WASD moves the X/Y planes, C/V moves Z: together they focus
+      // WS moves X, AD moves Y, C/V moves Z: together they focus
       // a single cell at the three planes' intersection.
+      // W/S move along X (toward/away from the enemy), A/D along Y.
       const moves: Record<string, [Axis, number]> = {
-        a: ["x", -1],
-        d: ["x", 1],
-        w: ["y", 1],
-        s: ["y", -1],
+        w: ["x", 1],
+        s: ["x", -1],
+        a: ["y", -1],
+        d: ["y", 1],
         c: ["z", -1],
         v: ["z", 1],
       };

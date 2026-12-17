@@ -260,7 +260,7 @@ export class HUD {
       ${panel}
       <div class="pill coord-badge">—</div>
       <div class="pill depth-bar"><span class="depth-label">${focusLabel}</span>${planeControls}</div>
-      <div class="hint">Drag orbit · scroll zoom · right-drag roll · click select/target · R rotate ship · WASD move X/Y · C/V move Z · Space target focused cell · Enter confirm/submit · Esc cancel</div>
+      <div class="hint">Drag orbit · scroll zoom · right-drag roll · click select/target · R rotate ship · WS move X (toward enemy) · AD move Y · C/V move Z · Space target focused cell · Enter confirm/submit · Esc cancel</div>
       ${banner}
     `;
     this.coordEl = this.root.querySelector(".coord-badge");
