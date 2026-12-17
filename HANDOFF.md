@@ -60,6 +60,7 @@ src/rendering/
   Materials.ts       holographic palette, labels
 src/controllers/     Trackball camera, input disambiguation
 src/ui/HUD.ts        DOM HUD from view model, callbacks only
+src/ui/SoundManager.ts procedural Web Audio SFX, mute toggle
 src/main.ts          app controller: presentation state, countdown,
                      resolution sequencing, combat log
 tests/               battlefield (15), area-combat (15),
@@ -87,13 +88,16 @@ pending orders, public config, enemy destroyed count. Enemy launch
 points in volley animation are offset from the target, never the
 hidden pivot. AI orders lock at round start from a snapshot.
 
-## Known limitations / next (Phase G)
+## Known limitations
 
-- No sound, main menu, or settings screen; difficulty picker is in
-  the deployment panel. No persistence (refresh = new game).
+- No main menu or settings screen; difficulty picker is in the
+  deployment panel, sound toggle top-right. No persistence
+  (refresh = new game).
 - Ship models are footprint hull segments, not per-class silhouettes.
-- Bundle ~610 kB minified (mostly Three.js); code-splitting possible.
+- Bundle: app ~53 kB + Three.js vendor ~573 kB (gzip ~158 kB total).
 - Mobile layout usable (bottom-sheet panel) but not polished.
+- Headless (SwiftShader) animation runs slower than real time due
+  to the dt cap; on GPU hardware effects run at designed speed.
 - Future ideas recorded: combat-history overlay / blast residue,
   damage trails once movement exists (visibility rules in
   DESIGN_AUDIT.md); movement/rotation orders, scanning, weapon

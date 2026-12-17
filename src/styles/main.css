@@ -167,8 +167,8 @@ select {
   }
   .hint { display: none; }
   .top-left { display: none; }
-  .top-right { left: 10px; right: 10px; justify-content: center; }
-  .coord-badge { bottom: auto; top: 62px; left: 10px; }
+  .top-right { right: 10px; justify-content: flex-end; }
+  .coord-badge { bottom: auto; top: 14px; left: 10px; }
   .depth-bar { bottom: 8px; max-width: 98vw; padding: 6px 8px; gap: 4px; }
   .depth-bar button { padding: 5px 9px; }
   .depth-label { display: none; }

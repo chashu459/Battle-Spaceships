@@ -32,6 +32,7 @@ export interface HudModel {
   depth: number | null;
   boardDepth: number;
   outcome: "human" | "ai" | "draw" | null;
+  soundOn: boolean;
 }
 
 export interface HudCallbacks {
@@ -48,6 +49,7 @@ export interface HudCallbacks {
   onDepth: (depth: number | null) => void;
   onResetCamera: () => void;
   onNewGame: () => void;
+  onToggleSound: () => void;
 }
 
 /**
@@ -85,6 +87,7 @@ export class HUD {
         case "depth": this.callbacks.onDepth(value === "all" ? null : Number(value)); break;
         case "reset-camera": this.callbacks.onResetCamera(); break;
         case "new-game": this.callbacks.onNewGame(); break;
+        case "toggle-sound": this.callbacks.onToggleSound(); break;
       }
     });
     this.root.addEventListener("change", (event) => {
@@ -216,7 +219,7 @@ export class HUD {
 
     this.root.innerHTML = `
       <div class="pill top-left"><span class="title">Space Battleship</span><span class="sep"></span><span class="phase">${phaseLabel}</span></div>
-      <div class="pill top-right"><button data-action="reset-camera" title="Reset camera">⌂ Camera</button></div>
+      <div class="pill top-right"><button data-action="toggle-sound" title="Toggle sound">${model.soundOn ? "♪ Sound" : "♪ Muted"}</button><button data-action="reset-camera" title="Reset camera">⌂ Camera</button></div>
       ${panel}
       <div class="pill coord-badge">—</div>
       <div class="pill depth-bar"><span class="depth-label">Depth</span>${depthButtons}</div>

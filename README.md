@@ -22,7 +22,8 @@ ported to another engine (e.g. Unity) without touching rendering.
   deployment + sweep targeting); full presentation (shared board,
   blast preview with friendly-fire warning, planning countdown,
   volley/explosion animation, combat log).
-- **Phase G remaining:** validation and polish.
+- **Phase G:** validation (full headless playthrough, hidden-info
+  audit) and polish (procedural sound, Three.js vendor chunk).
 
 ## Develop
 

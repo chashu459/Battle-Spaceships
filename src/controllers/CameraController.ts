@@ -79,7 +79,7 @@ export class CameraController {
   private defaultPose(): CameraPose {
     const portraitScale =
       this.camera.aspect < 1
-        ? 1 / Math.max(0.7, this.camera.aspect * 1.3)
+        ? 1 / Math.max(0.55, this.camera.aspect * 1.15)
         : 1;
     return {
       position: CameraController.DEFAULT_DIR.clone().multiplyScalar(

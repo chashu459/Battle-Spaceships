@@ -14,6 +14,7 @@ import {
 import { cellToWorld, formatCoord } from "./rendering/coordinates";
 import { SceneManager } from "./rendering/SceneManager";
 import { HUD, type HudModel } from "./ui/HUD";
+import { SoundManager } from "./ui/SoundManager";
 
 /**
  * App controller: owns presentation state and the planning
@@ -26,6 +27,7 @@ class App {
   private difficulty: SimultaneousDifficulty = "sweep";
   private readonly scene: SceneManager;
   private readonly hud: HUD;
+  private readonly sound = new SoundManager();
 
   private depth: number | null = null;
   private hovered: Vec3 | null = null;
@@ -81,6 +83,11 @@ class App {
       },
       onResetCamera: () => this.scene.cameraController.reset(),
       onNewGame: () => this.newGame(),
+      onToggleSound: () => {
+        this.sound.enabled = !this.sound.enabled;
+        this.sound.unlock();
+        this.refresh();
+      },
     });
 
     new InputController(
@@ -100,7 +107,10 @@ class App {
         onFocus: (cell) =>
           this.scene.cameraController.focusOn(cellToWorld(cell, this.engine.config)),
         onRoll: (delta) => this.scene.cameraController.roll(delta),
-        onInteractStart: () => this.scene.cameraController.cancelTransition(),
+        onInteractStart: () => {
+          this.sound.unlock();
+          this.scene.cameraController.cancelTransition();
+        },
       },
     );
 
@@ -272,9 +282,16 @@ class App {
         hit: attack.hitCells.length > 0 || attack.friendlyCells.length > 0,
       };
     });
-    await this.scene.effects.playVolley(shots);
+    this.sound.launch();
+    const volley = this.scene.effects.playVolley(shots);
+    window.setTimeout(
+      () => this.sound.impact(shots.some((shot) => shot.hit)),
+      620,
+    );
+    await volley;
 
     for (const explosion of resolution.explosions) {
+      this.sound.explosion();
       await this.scene.effects.playExplosion(
         explosion.center,
         explosion.radius,
@@ -285,6 +302,10 @@ class App {
     this.recordLog(resolution);
     this.busy = false;
     if (this.engine.phase === "finished") {
+      this.selected = null;
+      this.hovered = null;
+      if (this.engine.outcome === "human") this.sound.victory();
+      else if (this.engine.outcome === "ai") this.sound.defeat();
       this.status =
         this.engine.outcome === "human"
           ? "Enemy fleet destroyed. Victory."
@@ -386,6 +407,7 @@ class App {
           target: cell,
         });
         if (result.ok) {
+          this.sound.orderSet();
           this.selected = cell;
           this.advanceSelection();
         }
@@ -460,7 +482,7 @@ class App {
       previewShip,
       blastCells: blast,
       friendlyWarningCells: friendlyWarning,
-      orderTargets: (view.planning?.ownOrders ?? [])
+      orderTargets: (this.engine.phase === "planning" ? (view.planning?.ownOrders ?? []) : [])
         .filter((o) => o.type === "attack")
         .map((o) => ({
           shipId: o.shipId,
@@ -536,6 +558,7 @@ class App {
       depth: this.depth,
       boardDepth: this.engine.config.board.depth,
       outcome: this.engine.outcome,
+      soundOn: this.sound.enabled,
     };
     this.hud.render(model);
     this.hud.setCoord(this.hovered, this.selected);
