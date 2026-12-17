@@ -1,30 +1,28 @@
 # Space Battleship
 
-A browser-based, three-dimensional Battleship game set in outer space.
-You deploy a five-ship fleet in an 8×8×4 volumetric sector and trade
-single shots with a computer opponent until one fleet is destroyed.
+A browser-based, three-dimensional simultaneous-turn space combat
+game. Both fleets share one 14×14×6 battlefield; each round you and
+the AI secretly plan one order per ship in 30 seconds, then all
+3×3×3 area attacks resolve together. Destroyed ships explode —
+radius by ship type — and can chain into their neighbours.
 
 Built with Three.js, TypeScript, and Vite. The game engine
-(`src/game`, `src/players`) has no Three.js or DOM dependencies, so the
-rules, AI, and combat resolution can be tested headlessly and could be
+(`src/game`, `src/players`) has no Three.js or DOM dependencies, so
+rules, AI, and combat resolution are tested headlessly and could be
 ported to another engine (e.g. Unity) without touching rendering.
 
 ## Status
 
-- **M0 — Foundation:** done. Project scaffold, coordinate convention,
-  core types, architecture docs.
-- **M1 — Game engine:** done. Board/fleet models, placement validation,
-  manual + random deployment, fire action, combat resolution, turn
-  system, victory detection, Random and Hunt-and-target AI, unit tests.
-- **M2 — 3D battlefield:** done. Holographic volumetric grid with
-  depth-layer isolation, procedural ship models per class, Trackball
-  camera with per-battlefield poses, raycast cell selection,
-  placement preview (valid/invalid ghost), battlefield switching,
-  projectile/impact effects, and a working deployment + combat HUD —
-  the game is playable end to end.
-- **M3 — Complete game:** next. Main menu, settings, controls help,
-  sound effects, turn-transition and victory/defeat polish.
-- **M4 — Polish and validation.**
+- Classic Battleship M0–M2 was built first, then the design pivoted
+  (see `DESIGN_AUDIT.md`); classic code was removed in Phase F and
+  lives in git history.
+- **Phases A–F done:** audit; shared battlefield + footprint ships +
+  pivot nodes; area combat with stacking damage and chain-reaction
+  explosions; simultaneous planning; two-component AI (spread
+  deployment + sweep targeting); full presentation (shared board,
+  blast preview with friendly-fire warning, planning countdown,
+  volley/explosion animation, combat log).
+- **Phase G remaining:** validation and polish.
 
 ## Develop
 
@@ -38,30 +36,41 @@ npm run typecheck  # tsc --noEmit (strict)
 npm run build      # typecheck + production build
 ```
 
-## Rules (initial version)
+## Rules
 
-- Battlefield: 8 (x) × 8 (y) × 4 (z) = 256 cells.
-- Fleet: Carrier 5, Battleship 4, Cruiser 3, Submarine 3, Destroyer 2.
-- Ships are axis-aligned (x, y, or z), cannot overlap or leave the
-  battlefield, and **may touch** each other. They do not move.
-- Manual deployment with preview, undo, reset, and randomize-remaining,
-  or full random deployment. The AI deploys randomly under the same rules.
-- One attack per turn, strict alternation (a hit grants no bonus turn).
-  The human fires first. Repeated attacks on a coordinate are rejected.
-- A plain hit does not reveal the ship type; destroying a ship does.
-- AI difficulty: **Random** (uniform unexplored cells) or
-  **Hunt-and-target** (probability-density targeting from its own
-  shot history only — it never sees your ship positions).
+- Battlefield: 14 (x) × 14 (y) × 6 (z) = 1,176 cells, shared.
+  Deployment zones: you x 0–4, enemy x 9–13; middle is contested.
+- Fleet: Carrier 5, Battleship 4, Cruiser 3, Submarine 3, Destroyer 2
+  (footprint cells; each ship has a pivot/engine node, placement and
+  rotation are around the pivot). Ships may touch, cannot overlap,
+  and must deploy entirely inside their zone. They do not move (yet).
+- Each round: 30-second planning, one hidden Attack/Hold order per
+  living ship, revisable until you submit. Both submit early or the
+  timer expires, then everything resolves simultaneously — a ship
+  destroyed this round still fires its committed attack.
+- Attacks may target **any** coordinate. The standard weapon is a
+  3×3×3 blast (clipped at edges). Damage stacks: multiple blasts
+  damage multiple times, friendly fire included.
+- A destroyed ship explodes around its pivot (Carrier/Battleship
+  radius 2, others radius 1), damaging everything in the volume and
+  possibly chaining. An observed explosion marks the wreck — you
+  learn a ship died, never its type from a hit.
+- Knowledge is per-player: unknown / miss / hit / wreck. Enemy ships
+  are invisible until your blasts find them.
+- AI: deployment planner spreads its fleet to avoid chains;
+  targeting planner sweeps unknown space (Sweep) or fires randomly
+  (Random difficulty). It only ever sees its own visible state.
 
 ## Controls
 
 - Drag: orbit camera (360° trackball, with roll). Scroll/pinch: zoom.
-- Left-click / tap: select cell (clicks are distinguished from drags by
-  a small movement threshold). Right-click: cancel selection.
-- Depth selector: isolate/inspect one z-layer (0 = back … 3 = front).
-- Toggle between **Your Fleet** and **Enemy Sector**; each view keeps
-  its own camera. Keys: `1`–`4` depth, `R` rotate orientation during
-  deployment, `Tab` switch battlefield, `Esc` cancel.
+  Right-drag: roll. Double-click: focus pivot. Right-click/Esc: cancel.
+- Deployment: select ship, hover/click a pivot cell, `R` or axis
+  buttons rotate, Confirm placement (or Enter). Randomize uses the
+  spread deployment planner.
+- Planning: select a ship (panel or click it), click a target cell to
+  order an attack (hover shows the blast volume + friendly-fire
+  warning), Hold button for hold, Submit orders (or Enter) when ready.
+- Depth selector isolates one z-layer (`0` = all, `1`–`6` = layers).
 
-See `HANDOFF.md` for architecture, coordinate mapping, and extension
-points.
+See `HANDOFF.md` for architecture and extension points.

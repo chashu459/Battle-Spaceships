@@ -1,6 +1,8 @@
 import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { CameraController } from "../controllers/CameraController";
+import type { BattleConfig } from "../game/BattleConfig";
+import type { VisibleState } from "../game/PlayerKnowledge";
 import type { Vec3 } from "../game/types";
 import {
   BattlefieldRenderer,
@@ -17,8 +19,8 @@ import { EffectsRenderer } from "./EffectsRenderer";
 export class SceneManager {
   readonly camera: THREE.PerspectiveCamera;
   readonly cameraController: CameraController;
-  readonly battlefield = new BattlefieldRenderer();
-  readonly effects = new EffectsRenderer();
+  readonly battlefield: BattlefieldRenderer;
+  readonly effects: EffectsRenderer;
   private readonly scene = new THREE.Scene();
   private readonly renderer: THREE.WebGLRenderer;
   private readonly canvas: HTMLCanvasElement;
@@ -27,8 +29,10 @@ export class SceneManager {
   private lastTime = performance.now();
   private stars: THREE.Points;
 
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(canvas: HTMLCanvasElement, config: BattleConfig) {
     this.canvas = canvas;
+    this.battlefield = new BattlefieldRenderer(config);
+    this.effects = new EffectsRenderer(config);
     this.scene.background = new THREE.Color(0x020617);
     this.scene.fog = new THREE.FogExp2(0x020617, 0.008);
 
@@ -143,15 +147,12 @@ export class SceneManager {
       this.battlefield.pickTargets(depth),
       false,
     );
-    if (hits.length === 0) return null;
-    return (hits[0]!.object.userData.coord as Vec3) ?? null;
+    if (hits.length === 0 || hits[0]!.instanceId === undefined) return null;
+    return this.battlefield.cellAtInstance(hits[0]!.instanceId);
   }
 
-  sync(
-    state: Parameters<BattlefieldRenderer["sync"]>[0],
-    view: BattlefieldPresentation,
-  ): void {
-    this.battlefield.sync(state, view);
+  sync(view: VisibleState, presentation: BattlefieldPresentation): void {
+    this.battlefield.sync(view, presentation);
   }
 
   private animate = (): void => {

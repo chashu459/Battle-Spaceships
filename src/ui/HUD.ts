@@ -1,247 +1,230 @@
-import type { Axis, Phase, PlayerId, Vec3 } from "../game/types";
-import type { AIDifficulty } from "../players/ai/AIPlayer";
-import { formatCoord } from "../rendering/coordinates";
+import type { Axis, Vec3 } from "../game/types";
+import { formatCoord, layerLabel } from "../rendering/coordinates";
 
 export interface ShipRow {
   id: string;
-  label: string;
-  length: number;
+  name: string;
+  cells: number;
   health: number;
+  maxHealth: number;
   placed: boolean;
   destroyed: boolean;
-  selected: boolean;
+  /** Planning: current order summary, e.g. "Attack X9·Y5·Z2" / "Hold". */
+  orderLabel: string | null;
 }
 
 export interface HudModel {
-  phase: Phase;
-  turn: PlayerId;
-  winner: PlayerId | null;
-  view: PlayerId;
-  depth: number | null;
-  busy: boolean;
+  phase: "deployment" | "planning" | "resolving" | "finished";
   status: string;
-  selected: Vec3 | null;
-  difficulty: AIDifficulty;
+  round: number;
+  countdownSeconds: number | null;
+  ships: ShipRow[];
+  selectedShipId: string | null;
   orientation: Axis;
   previewMessage: string | null;
-  previewValid: boolean | null;
+  previewOk: boolean;
   canConfirmPlacement: boolean;
   canStartBattle: boolean;
-  canFire: boolean;
-  humanFleet: ShipRow[];
-  enemySunk: string[];
-  enemyRemaining: number[];
+  difficulty: "random" | "sweep";
+  enemyShipsDestroyed: number;
+  enemyShipsTotal: number;
   log: string[];
+  depth: number | null;
+  boardDepth: number;
+  outcome: "human" | "ai" | "draw" | null;
 }
 
 export interface HudCallbacks {
-  onView: (view: PlayerId) => void;
-  onDepth: (depth: number | null) => void;
-  onResetCamera: () => void;
   onSelectShip: (shipId: string) => void;
   onOrientation: (axis: Axis) => void;
   onConfirmPlacement: () => void;
   onUndo: () => void;
   onResetDeployment: () => void;
-  onRandomizeRemaining: () => void;
-  onRandomizeAll: () => void;
+  onRandomize: () => void;
   onStartBattle: () => void;
-  onFire: () => void;
+  onHold: () => void;
+  onSubmitOrders: () => void;
+  onDifficulty: (difficulty: "random" | "sweep") => void;
+  onDepth: (depth: number | null) => void;
+  onResetCamera: () => void;
   onNewGame: () => void;
-  onDifficulty: (difficulty: AIDifficulty) => void;
 }
 
 /**
- * DOM HUD over the full-viewport canvas: status pill, battlefield
- * toggle, depth selector, contextual deployment/combat panel, fleet
- * status, combat log, coordinate badge. Renders from a view model;
- * never mutates game state.
+ * DOM HUD: status pill, contextual panel (deployment / planning),
+ * depth selector, coordinate badge, combat log, victory banner.
+ * Renders from a view model; callbacks only, never mutates state.
  */
 export class HUD {
   private readonly root: HTMLElement;
+  private readonly callbacks: HudCallbacks;
   private coordEl: HTMLElement | null = null;
+  private phaseEl: HTMLElement | null = null;
+  private lastCoord = "";
 
   constructor(root: HTMLElement, callbacks: HudCallbacks) {
     this.root = root;
-    root.addEventListener("click", (e) => {
-      const target = (e.target as HTMLElement).closest<HTMLElement>("[data-action]");
+    this.callbacks = callbacks;
+    this.root.addEventListener("click", (event) => {
+      const target = (event.target as HTMLElement).closest<HTMLElement>(
+        "[data-action]",
+      );
       if (!target || target.hasAttribute("disabled")) return;
       const action = target.dataset.action!;
       const value = target.dataset.value;
       switch (action) {
-        case "view": callbacks.onView(value as PlayerId); break;
-        case "depth": callbacks.onDepth(value === "all" ? null : Number(value)); break;
-        case "reset-camera": callbacks.onResetCamera(); break;
-        case "select-ship": callbacks.onSelectShip(value!); break;
-        case "orientation": callbacks.onOrientation(value as Axis); break;
-        case "confirm-placement": callbacks.onConfirmPlacement(); break;
-        case "undo": callbacks.onUndo(); break;
-        case "reset-deployment": callbacks.onResetDeployment(); break;
-        case "randomize-remaining": callbacks.onRandomizeRemaining(); break;
-        case "randomize-all": callbacks.onRandomizeAll(); break;
-        case "start-battle": callbacks.onStartBattle(); break;
-        case "fire": callbacks.onFire(); break;
-        case "new-game": callbacks.onNewGame(); break;
+        case "select-ship": this.callbacks.onSelectShip(value!); break;
+        case "orientation": this.callbacks.onOrientation(value as Axis); break;
+        case "confirm-placement": this.callbacks.onConfirmPlacement(); break;
+        case "undo": this.callbacks.onUndo(); break;
+        case "reset-deployment": this.callbacks.onResetDeployment(); break;
+        case "randomize": this.callbacks.onRandomize(); break;
+        case "start-battle": this.callbacks.onStartBattle(); break;
+        case "hold": this.callbacks.onHold(); break;
+        case "submit": this.callbacks.onSubmitOrders(); break;
+        case "depth": this.callbacks.onDepth(value === "all" ? null : Number(value)); break;
+        case "reset-camera": this.callbacks.onResetCamera(); break;
+        case "new-game": this.callbacks.onNewGame(); break;
       }
     });
-    root.addEventListener("change", (e) => {
-      const target = e.target as HTMLSelectElement;
+    this.root.addEventListener("change", (event) => {
+      const target = event.target as HTMLElement;
       if (target.dataset.action === "difficulty") {
-        callbacks.onDifficulty(target.value as AIDifficulty);
+        this.callbacks.onDifficulty(
+          (target as HTMLSelectElement).value as "random" | "sweep",
+        );
       }
     });
   }
 
+  /** Update countdown text in place; full re-render would detach
+   *  buttons mid-click. */
+  setPhaseLabel(text: string): void {
+    if (this.phaseEl && this.phaseEl.textContent !== text) {
+      this.phaseEl.textContent = text;
+    }
+  }
+
   setCoord(hovered: Vec3 | null, selected: Vec3 | null): void {
     if (!this.coordEl) return;
-    const shown = hovered ?? selected;
-    const same =
-      hovered && selected &&
-      hovered.x === selected.x && hovered.y === selected.y && hovered.z === selected.z;
-    this.coordEl.textContent = shown
-      ? `${formatCoord(shown)}${selected && hovered && !same ? `  ·  selected ${formatCoord(selected)}` : ""}`
-      : "hover a cell";
+    const text =
+      hovered && selected && formatCoord(hovered) !== formatCoord(selected)
+        ? `${formatCoord(hovered)} · selected ${formatCoord(selected)}`
+        : formatCoord(selected ?? hovered);
+    if (text === this.lastCoord) return;
+    this.lastCoord = text;
+    this.coordEl.textContent = text;
   }
 
   render(model: HudModel): void {
     const phaseLabel =
       model.phase === "deployment"
         ? "Deployment"
-        : model.phase === "finished"
-          ? model.winner === "human"
-            ? "Victory"
-            : "Defeat"
-          : model.turn === "human"
-            ? "Your turn"
-            : "Enemy turn";
+        : model.phase === "planning"
+          ? `Round ${model.round} · Planning${model.countdownSeconds !== null ? ` · ${Math.ceil(model.countdownSeconds)}s` : ""}`
+          : model.phase === "resolving"
+            ? `Round ${model.round} · Resolving`
+            : "Battle over";
 
-    const depthButtons = ["all", "0", "1", "2", "3"]
-      .map((value) => {
-        const active =
-          value === "all" ? model.depth === null : model.depth === Number(value);
-        const label = value === "all" ? "All layers" : `Z${value}`;
-        return `<button class="seg ${active ? "active" : ""}" data-action="depth" data-value="${value}">${label}</button>`;
+    const shipRows = model.ships
+      .map((ship) => {
+        const meta =
+          model.phase === "deployment"
+            ? ship.placed
+              ? "deployed"
+              : "awaiting"
+            : ship.destroyed
+              ? "destroyed"
+              : (ship.orderLabel ?? "Hold (default)");
+        const hp =
+          model.phase === "deployment"
+            ? "●".repeat(ship.cells)
+            : "●".repeat(ship.health) + "○".repeat(ship.maxHealth - ship.health);
+        return `<button class="ship-row ${ship.id === model.selectedShipId ? "selected" : ""} ${ship.placed ? "placed" : ""}" data-action="select-ship" data-value="${ship.id}" ${ship.destroyed ? "disabled" : ""}>
+          <span>${ship.name} <span class="ship-meta">${hp}</span></span>
+          <span class="ship-meta">${meta}</span>
+        </button>`;
       })
       .join("");
 
     const panel =
       model.phase === "deployment"
-        ? this.deploymentPanel(model)
-        : this.combatPanel(model);
+        ? `<div class="panel">
+            <h3>Deploy your fleet</h3>
+            <p class="status">${model.status}</p>
+            <div class="ship-list">${shipRows}</div>
+            <div class="row"><span class="row-label">Axis</span>
+              ${(["x", "y", "z"] as Axis[])
+                .map(
+                  (axis) =>
+                    `<button class="seg ${model.orientation === axis ? "active" : ""}" data-action="orientation" data-value="${axis}">${axis.toUpperCase()}${axis === "x" ? "→" : axis === "y" ? "↑" : "⤢"}</button>`,
+                )
+                .join("")}
+              <span class="row-label">pivot = engine node</span>
+            </div>
+            ${model.previewMessage ? `<p class="preview ${model.previewOk ? "ok" : "bad"}">${model.previewMessage}</p>` : ""}
+            <button class="primary" data-action="confirm-placement" ${model.canConfirmPlacement ? "" : "disabled"}>Confirm placement</button>
+            <div class="row wrap">
+              <button data-action="undo">Undo</button>
+              <button data-action="reset-deployment">Reset</button>
+              <button data-action="randomize">Randomize (spread)</button>
+            </div>
+            <div class="row"><span class="row-label">AI</span>
+              <select data-action="difficulty">
+                <option value="sweep" ${model.difficulty === "sweep" ? "selected" : ""}>Sweep (hard)</option>
+                <option value="random" ${model.difficulty === "random" ? "selected" : ""}>Random (easy)</option>
+              </select>
+            </div>
+            <button class="primary start" data-action="start-battle" ${model.canStartBattle ? "" : "disabled"}>Start battle</button>
+          </div>`
+        : `<div class="panel">
+            <h3>${model.phase === "finished" ? "Battle over" : `Round ${model.round}`}</h3>
+            <p class="status">${model.status}</p>
+            <div class="ship-list">${shipRows}</div>
+            ${
+              model.phase === "planning"
+                ? `<div class="row wrap">
+                     <button data-action="hold">Hold selected ship</button>
+                   </div>
+                   ${model.previewMessage ? `<p class="preview ${model.previewOk ? "ok" : "bad"}">${model.previewMessage}</p>` : ""}
+                   <button class="primary fire" data-action="submit">Submit orders</button>`
+                : ""
+            }
+            <p class="enemy-info">Enemy ships destroyed: ${model.enemyShipsDestroyed} / ${model.enemyShipsTotal}</p>
+            <h4>Combat log</h4>
+            <ul class="log">${model.log.map((line) => `<li>${line}</li>`).join("")}</ul>
+            <div class="row"><button data-action="new-game">New game</button></div>
+          </div>`;
+
+    const depthButtons = [
+      `<button class="seg ${model.depth === null ? "active" : ""}" data-action="depth" data-value="all">All layers</button>`,
+      ...Array.from({ length: model.boardDepth }, (_, z) =>
+        `<button class="seg ${model.depth === z ? "active" : ""}" data-action="depth" data-value="${z}">${layerLabel(z, model.boardDepth)}</button>`,
+      ),
+    ].join("");
 
     const banner =
-      model.phase === "finished"
-        ? `<div class="banner">
-             <h2>${model.winner === "human" ? "Enemy fleet destroyed" : "Your fleet has fallen"}</h2>
-             <button class="primary" data-action="new-game">New game</button>
-           </div>`
+      model.phase === "finished" && model.outcome
+        ? `<div class="banner"><h2>${
+            model.outcome === "human"
+              ? "Victory"
+              : model.outcome === "ai"
+                ? "Defeat"
+                : "Mutual destruction — draw"
+          }</h2><button class="primary" data-action="new-game">New game</button></div>`
         : "";
 
     this.root.innerHTML = `
-      <header class="pill top-left">
-        <span class="title">Space Battleship</span>
-        <span class="sep"></span>
-        <span class="phase">${phaseLabel}</span>
-      </header>
-
-      <nav class="pill top-right">
-        <button class="seg ${model.view === "human" ? "active" : ""}" data-action="view" data-value="human">Your Fleet</button>
-        <button class="seg enemy ${model.view === "ai" ? "active" : ""}" data-action="view" data-value="ai">Enemy Sector</button>
-        <span class="sep"></span>
-        <button class="seg" data-action="reset-camera" title="Reset camera">⌂</button>
-      </nav>
-
-      <aside class="panel">${panel}</aside>
-
-      <div class="pill depth-bar">
-        <span class="depth-label">Depth</span>${depthButtons}
-      </div>
-
-      <div class="pill coord-badge" id="coord-badge">hover a cell</div>
-      <div class="hint">drag orbit · scroll zoom · click select · right-click cancel · double-click focus · 1–4 depth · R rotate · Tab switch</div>
+      <div class="pill top-left"><span class="title">Space Battleship</span><span class="sep"></span><span class="phase">${phaseLabel}</span></div>
+      <div class="pill top-right"><button data-action="reset-camera" title="Reset camera">⌂ Camera</button></div>
+      ${panel}
+      <div class="pill coord-badge">—</div>
+      <div class="pill depth-bar"><span class="depth-label">Depth</span>${depthButtons}</div>
+      <div class="hint">Drag orbit · scroll zoom · right-drag roll · click select/target · R rotate axis · 0–6 depth · Enter confirm/submit · Esc cancel</div>
       ${banner}
     `;
-    this.coordEl = this.root.querySelector("#coord-badge");
-  }
-
-  private deploymentPanel(model: HudModel): string {
-    const ships = model.humanFleet
-      .map(
-        (ship) => `
-        <button class="ship-row ${ship.selected ? "selected" : ""} ${ship.placed ? "placed" : ""}"
-                data-action="select-ship" data-value="${ship.id}">
-          <span>${ship.label}</span>
-          <span class="ship-meta">${"▮".repeat(ship.length)} ${ship.placed ? "deployed" : "awaiting"}</span>
-        </button>`,
-      )
-      .join("");
-    const orientations = (["x", "y", "z"] as Axis[])
-      .map(
-        (axis) =>
-          `<button class="seg ${model.orientation === axis ? "active" : ""}" data-action="orientation" data-value="${axis}">${axis.toUpperCase()}${axis === "x" ? " →" : axis === "y" ? " ↑" : " ⤢"}</button>`,
-      )
-      .join("");
-    const preview = model.previewMessage
-      ? `<p class="preview ${model.previewValid ? "ok" : "bad"}">${model.previewMessage}</p>`
-      : `<p class="preview">Select a ship, click an anchor cell, choose orientation.</p>`;
-
-    return `
-      <h3>Deploy your fleet</h3>
-      <div class="ship-list">${ships}</div>
-      <div class="row"><span class="row-label">Orientation</span>${orientations}</div>
-      ${preview}
-      <button class="primary" data-action="confirm-placement" ${model.canConfirmPlacement ? "" : "disabled"}>Confirm placement</button>
-      <div class="row wrap">
-        <button data-action="undo">Undo</button>
-        <button data-action="reset-deployment">Reset</button>
-        <button data-action="randomize-remaining">Randomize remaining</button>
-        <button data-action="randomize-all">Randomize all</button>
-      </div>
-      <div class="row">
-        <span class="row-label">Enemy AI</span>
-        <select data-action="difficulty">
-          <option value="hunt-target" ${model.difficulty === "hunt-target" ? "selected" : ""}>Hunt-and-target</option>
-          <option value="random" ${model.difficulty === "random" ? "selected" : ""}>Random</option>
-        </select>
-      </div>
-      <button class="primary start" data-action="start-battle" ${model.canStartBattle ? "" : "disabled"}>Start battle</button>
-      <p class="status">${model.status}</p>
-    `;
-  }
-
-  private combatPanel(model: HudModel): string {
-    const fleet = model.humanFleet
-      .map(
-        (ship) => `
-        <div class="fleet-row ${ship.destroyed ? "destroyed" : ""}">
-          <span>${ship.label}</span>
-          <span class="hp">${"▮".repeat(ship.health)}${"▯".repeat(ship.length - ship.health)}</span>
-        </div>`,
-      )
-      .join("");
-    const log = model.log
-      .slice(-8)
-      .map((entry) => `<li>${entry}</li>`)
-      .join("");
-    const targetLabel = model.selected
-      ? `Target ${formatCoord(model.selected)}`
-      : "Select a target in the Enemy Sector";
-
-    return `
-      <h3>${model.phase === "finished" ? "Battle over" : "Combat"}</h3>
-      <p class="status">${model.status}</p>
-      <p class="target">${targetLabel}</p>
-      <button class="primary fire" data-action="fire" ${model.canFire ? "" : "disabled"}>Fire</button>
-      <h4>Your fleet</h4>
-      <div class="fleet-list">${fleet}</div>
-      <h4>Enemy fleet</h4>
-      <p class="enemy-info">
-        ${model.enemySunk.length ? `Destroyed: ${model.enemySunk.join(", ")}<br>` : ""}
-        Remaining lengths: ${model.enemyRemaining.join(", ") || "none"}
-      </p>
-      <h4>Combat log</h4>
-      <ul class="log">${log || "<li>No shots fired yet.</li>"}</ul>
-      <button data-action="new-game">New game</button>
-    `;
+    this.coordEl = this.root.querySelector(".coord-badge");
+    this.phaseEl = this.root.querySelector(".phase");
+    this.lastCoord = "";
   }
 }

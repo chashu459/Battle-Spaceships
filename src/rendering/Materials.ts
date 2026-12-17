@@ -61,16 +61,16 @@ export function hullMaterial(
 /** Small canvas-texture sprite used for axis/layer labels. */
 export function makeLabel(text: string, color = "#67e8f9"): THREE.Sprite {
   const canvas = document.createElement("canvas");
-  canvas.width = 256;
-  canvas.height = 80;
+  canvas.width = 512;
+  canvas.height = 96;
   const ctx = canvas.getContext("2d")!;
-  ctx.font = "600 44px Inter, system-ui, sans-serif";
+  ctx.font = "600 52px Inter, system-ui, sans-serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.shadowColor = color;
   ctx.shadowBlur = 12;
   ctx.fillStyle = color;
-  ctx.fillText(text, 128, 42);
+  ctx.fillText(text, 256, 50);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   const sprite = new THREE.Sprite(
@@ -81,6 +81,6 @@ export function makeLabel(text: string, color = "#67e8f9"): THREE.Sprite {
       opacity: 0.9,
     }),
   );
-  sprite.scale.set(1.15, 0.36, 1);
+  sprite.scale.set(1.7, 0.32, 1);
   return sprite;
 }

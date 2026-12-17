@@ -28,7 +28,7 @@ export class CameraController {
   private transition: CameraTransition | null = null;
 
   static readonly DEFAULT_DIR = new THREE.Vector3(0.62, 0.42, 1).normalize();
-  static readonly DEFAULT_DISTANCE = 17.5;
+  static readonly DEFAULT_DISTANCE = 25;
 
   constructor(
     camera: THREE.PerspectiveCamera,
@@ -46,7 +46,7 @@ export class CameraController {
     this.controls.noPan = true;
     this.controls.noZoom = false;
     this.controls.minDistance = 5;
-    this.controls.maxDistance = 42;
+    this.controls.maxDistance = 60;
     this.controls.dynamicDampingFactor = 0.16;
 
     // Camera-attached studio lights: shading stays consistent orbiting.

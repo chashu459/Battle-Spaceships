@@ -1,103 +1,86 @@
 import "./styles/main.css";
-import { FLEET_SPECS } from "./game/GameConfig";
-import { GameEngine } from "./game/GameEngine";
-import type { PlacementValidation } from "./game/Placement";
-import type {
-  Axis,
-  PlayerId,
-  Ship,
-  ShotRecord,
-  Vec3,
-} from "./game/types";
+import * as THREE from "three";
+import { BattlefieldEngine } from "./game/BattlefieldEngine";
+import type { CombatResolution } from "./game/CombatResolver";
+import { footprintWorldCells, orientationAlong } from "./game/ShipFootprint";
+import { coordKey, type Axis, type Vec3 } from "./game/types";
 import { InputController } from "./controllers/InputController";
-import type { CameraPose } from "./controllers/CameraController";
-import { AIPlayer, type AIDifficulty } from "./players/ai/AIPlayer";
+import { planDeployment } from "./players/ai/DeploymentPlanner";
+import { SimultaneousAI, type SimultaneousDifficulty } from "./players/ai/SimultaneousAI";
+import {
+  EMPTY_PRESENTATION,
+  type BattlefieldPresentation,
+} from "./rendering/BattlefieldRenderer";
 import { cellToWorld, formatCoord } from "./rendering/coordinates";
 import { SceneManager } from "./rendering/SceneManager";
 import { HUD, type HudModel } from "./ui/HUD";
 
-const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-function shipLabel(type: string): string {
-  return FLEET_SPECS.find((s) => s.type === type)?.label ?? type;
-}
-
 /**
- * Application controller: owns presentation state (active battlefield,
- * depth layer, hover/selection, deployment preview, per-view camera
- * poses) and sequences turns/animations. All rules go through
- * GameEngine; all drawing goes through SceneManager/HUD.
+ * App controller: owns presentation state and the planning
+ * countdown; all rules live in BattlefieldEngine, all AI decisions
+ * in SimultaneousAI. Rendering consumes VisibleState only.
  */
 class App {
-  private engine = new GameEngine();
-  private ai: AIPlayer;
-  private difficulty: AIDifficulty = "hunt-target";
+  private engine = new BattlefieldEngine();
+  private ai = new SimultaneousAI("sweep");
+  private difficulty: SimultaneousDifficulty = "sweep";
   private readonly scene: SceneManager;
   private readonly hud: HUD;
 
-  private view: PlayerId = "human";
   private depth: number | null = null;
   private hovered: Vec3 | null = null;
   private selected: Vec3 | null = null;
   private selectedShipId: string | null = null;
-  private orientation: Axis = "x";
+  private orientation: Axis = "y";
+  private status = "Select a ship, then a pivot cell in your zone.";
+  private log: string[] = [];
   private busy = false;
-  private status = "Deploy your fleet, or randomize and start.";
-  private poses: Record<PlayerId, CameraPose | null> = { human: null, ai: null };
+  private countdown: number | null = null;
+  private countdownTimer: number | null = null;
 
-  constructor(canvas: HTMLCanvasElement, hudRoot: HTMLElement) {
-    this.ai = new AIPlayer(this.difficulty);
-    this.scene = new SceneManager(canvas);
+  constructor() {
+    const canvas = document.getElementById("scene") as HTMLCanvasElement;
+    const hudRoot = document.getElementById("hud") as HTMLElement;
+    this.scene = new SceneManager(canvas, this.engine.config);
     this.hud = new HUD(hudRoot, {
-      onView: (view) => this.switchView(view),
-      onDepth: (depth) => {
-        this.depth = depth;
-        this.sync();
-      },
-      onResetCamera: () => this.scene.cameraController.reset(),
       onSelectShip: (shipId) => {
         this.selectedShipId = shipId;
-        const ship = this.engine.fleetOf("human").find((s) => s.id === shipId);
-        if (ship?.anchor) {
-          this.selected = { ...ship.anchor };
-          this.orientation = ship.orientation;
-        }
-        this.sync();
+        this.refresh();
       },
       onOrientation: (axis) => {
         this.orientation = axis;
-        this.sync();
+        this.refresh();
       },
       onConfirmPlacement: () => this.confirmPlacement(),
       onUndo: () => {
-        if (this.engine.undoLastPlacement()) this.status = "Placement undone.";
-        this.afterDeploymentChange();
+        this.engine.undoLastPlacement();
+        this.refresh();
       },
       onResetDeployment: () => {
         this.engine.resetDeployment("human");
-        this.status = "Deployment cleared.";
-        this.afterDeploymentChange();
+        this.selectFirstUnplaced();
+        this.refresh();
       },
-      onRandomizeRemaining: () => {
-        this.status = this.engine.randomizeRemaining("human")
-          ? "Remaining ships deployed at random."
-          : "No valid completion from current placements.";
-        this.afterDeploymentChange();
-      },
-      onRandomizeAll: () => {
-        this.engine.randomizeDeployment("human");
-        this.status = "Fleet deployed at random. Adjust or start battle.";
-        this.afterDeploymentChange();
-      },
+      onRandomize: () => this.randomizeHumanDeployment(),
       onStartBattle: () => this.startBattle(),
-      onFire: () => void this.fire(),
-      onNewGame: () => this.newGame(),
+      onHold: () => {
+        if (this.selectedShipId) {
+          this.engine.setOrder("human", { shipId: this.selectedShipId, type: "hold" });
+          this.advanceSelection();
+          this.refresh();
+        }
+      },
+      onSubmitOrders: () => void this.submitOrders(),
       onDifficulty: (difficulty) => {
         this.difficulty = difficulty;
-        this.ai = new AIPlayer(difficulty);
-        this.status = `Enemy AI: ${difficulty === "random" ? "Random" : "Hunt-and-target"}.`;
-        this.sync();
+        this.ai = new SimultaneousAI(difficulty);
       },
+      onDepth: (depth) => {
+        this.depth = depth;
+        this.refresh();
+      },
+      onResetCamera: () => this.scene.cameraController.reset(),
+      onNewGame: () => this.newGame(),
     });
 
     new InputController(
@@ -106,292 +89,457 @@ class App {
       {
         onHover: (cell) => {
           this.hovered = cell;
-          this.syncScene();
-          this.hud.setCoord(this.hovered, this.selected);
+          this.refresh(false);
         },
-        onSelect: (cell) => {
-          if (this.busy) return;
-          this.selected = cell;
-          this.sync();
-        },
+        onSelect: (cell) => this.onSelectCell(cell),
         onCancel: () => {
           this.selected = null;
-          this.sync();
+          this.scene.cameraController.unfocus();
+          this.refresh();
         },
-        onFocus: (cell) => this.scene.cameraController.focusOn(cellToWorld(cell)),
+        onFocus: (cell) =>
+          this.scene.cameraController.focusOn(cellToWorld(cell, this.engine.config)),
         onRoll: (delta) => this.scene.cameraController.roll(delta),
         onInteractStart: () => this.scene.cameraController.cancelTransition(),
       },
     );
 
-    window.addEventListener("keydown", (e) => this.onKey(e));
+    window.addEventListener("keydown", (event) => this.onKey(event));
+    this.ai.planDeployment(this.engine);
     this.selectFirstUnplaced();
-    this.sync();
+    this.refresh();
   }
 
-  private onKey(e: KeyboardEvent): void {
-    if (e.key >= "1" && e.key <= "4") {
-      this.depth = Number(e.key) - 1;
-      this.sync();
-    } else if (e.key === "0") {
-      this.depth = null;
-      this.sync();
-    } else if (e.key === "r" || e.key === "R") {
-      const axes: Axis[] = ["x", "y", "z"];
-      this.orientation = axes[(axes.indexOf(this.orientation) + 1) % 3]!;
-      this.sync();
-    } else if (e.key === "Tab") {
-      e.preventDefault();
-      this.switchView(this.view === "human" ? "ai" : "human");
-    } else if (e.key === "Escape") {
-      this.selected = null;
-      this.scene.cameraController.unfocus();
-      this.sync();
-    } else if (e.key === "Enter") {
-      if (this.engine.phase === "deployment") this.confirmPlacement();
-      else void this.fire();
-    }
-  }
+  // ---------- deployment ----------
 
   private selectFirstUnplaced(): void {
-    const unplaced = this.engine.fleetOf("human").find((s) => s.anchor === null);
-    this.selectedShipId = unplaced?.id ?? this.selectedShipId;
+    const view = this.engine.visibleStateFor("human");
+    this.selectedShipId =
+      view.ownShips.find((s) => !s.position)?.id ?? view.ownShips[0]?.id ?? null;
   }
 
-  private afterDeploymentChange(): void {
-    this.selectFirstUnplaced();
-    this.selected = null;
-    this.sync();
+  private randomizeHumanDeployment(): void {
+    const placements = planDeployment(
+      this.engine.config,
+      "human",
+      Math.random,
+    );
+    this.engine.resetDeployment("human");
+    for (const placement of placements) {
+      this.engine.placeShip(placement.shipId, placement.position, placement.orientation);
+    }
+    this.status = "Fleet deployed spread out. Start when ready.";
+    this.refresh();
   }
 
-  private preview(): {
-    validation: PlacementValidation | null;
-    ghost: Ship | null;
+  private deploymentPreview(): {
+    cells: Vec3[];
+    valid: boolean;
+    message: string | null;
+    anchor: Vec3 | null;
   } {
     if (this.engine.phase !== "deployment" || !this.selectedShipId) {
-      return { validation: null, ghost: null };
+      return { cells: [], valid: true, message: null, anchor: null };
     }
     const anchor = this.selected ?? this.hovered;
-    if (!anchor) return { validation: null, ghost: null };
-    const validation = this.engine.previewPlacement(
-      "human",
+    if (!anchor) return { cells: [], valid: true, message: null, anchor: null };
+    const validation = this.engine.previewDeployment(
       this.selectedShipId,
       anchor,
-      this.orientation,
+      orientationAlong(this.orientation),
     );
-    const ship = this.engine.fleetOf("human").find((s) => s.id === this.selectedShipId);
-    const ghost: Ship | null = ship
-      ? { ...ship, anchor: { ...anchor }, orientation: this.orientation }
-      : null;
-    return { validation, ghost };
+    const ship = this.engine
+      .visibleStateFor("human")
+      .ownShips.find((s) => s.id === this.selectedShipId);
+    return {
+      cells: validation.cells,
+      valid: validation.ok,
+      anchor,
+      message: validation.ok
+        ? `${ship?.name} pivot at ${formatCoord(anchor)} (${this.orientation.toUpperCase()}) — valid.`
+        : validation.message,
+    };
   }
 
   private confirmPlacement(): void {
-    if (!this.selectedShipId || !this.selected) return;
+    const preview = this.deploymentPreview();
+    if (!preview.anchor || !preview.valid || !this.selectedShipId) return;
     const result = this.engine.placeShip(
-      "human",
       this.selectedShipId,
-      this.selected,
-      this.orientation,
+      preview.anchor,
+      orientationAlong(this.orientation),
     );
-    if (!result.ok) {
-      this.status = result.message;
-      this.sync();
-      return;
+    if (result.ok) {
+      this.selected = null;
+      this.selectFirstUnplaced();
+      this.status = this.engine.readyToStart()
+        ? "Fleet deployed. Start the battle when ready."
+        : "Select the next ship.";
     }
-    const ship = this.engine.fleetOf("human").find((s) => s.id === this.selectedShipId);
-    this.status = `${ship ? shipLabel(ship.type) : "Ship"} deployed at ${formatCoord(this.selected)}.`;
-    this.selected = null;
-    this.selectFirstUnplaced();
-    if (this.engine.canStartBattle()) {
-      this.status = "Fleet deployed. Start the battle when ready.";
-    }
-    this.sync();
+    this.refresh();
   }
+
+  // ---------- battle / planning ----------
 
   private startBattle(): void {
     if (!this.engine.startBattle()) return;
+    this.log = ["Battle started. Both fleets plan simultaneously."];
+    this.beginPlanningRound();
+  }
+
+  private beginPlanningRound(): void {
+    // AI orders lock in at round start from its visible snapshot.
+    this.ai.planRound(this.engine);
+    const view = this.engine.visibleStateFor("human");
+    this.selectedShipId =
+      view.ownShips.find((s) => !s.destroyed)?.id ?? null;
     this.selected = null;
-    this.status = "Battle stations. Select a target in the Enemy Sector.";
-    this.switchView("ai");
+    this.status = `Round ${this.engine.round}: select a ship, click a target. Orders are hidden until resolution.`;
+    this.startCountdown();
+    this.refresh();
   }
 
-  private switchView(view: PlayerId): void {
-    if (view === this.view) {
-      this.sync();
-      return;
-    }
-    this.poses[this.view] = this.scene.cameraController.pose();
-    this.view = view;
-    const pose = this.poses[view];
-    if (pose) this.scene.cameraController.goToPose(pose);
-    this.sync();
+  private startCountdown(): void {
+    this.stopCountdown();
+    this.countdown = this.engine.config.planningDurationSeconds;
+    this.countdownTimer = window.setInterval(() => {
+      if (this.busy || this.countdown === null) return;
+      this.countdown -= 0.25;
+      if (this.countdown <= 0) {
+        this.countdown = 0;
+        void this.expirePlanning();
+      } else {
+        this.hud.setPhaseLabel(
+          `Round ${this.engine.round} · Planning · ${Math.ceil(this.countdown)}s`,
+        );
+      }
+    }, 250);
   }
 
-  private logLines(): string[] {
-    return this.engine.state.log.map((record) => this.describeShot(record));
+  private stopCountdown(): void {
+    if (this.countdownTimer !== null) {
+      window.clearInterval(this.countdownTimer);
+      this.countdownTimer = null;
+    }
+    this.countdown = null;
   }
 
-  private describeShot(record: ShotRecord): string {
-    const coord = formatCoord(record.target);
-    if (record.attacker === "human") {
-      if (record.outcome === "miss") return `Your shot at ${coord} missed.`;
-      if (record.outcome === "hit") return `Direct hit at ${coord}!`;
-      return `Enemy ${shipLabel(record.sunkShipType ?? "")} destroyed at ${coord}!`;
-    }
-    if (record.outcome === "miss") return `Enemy shot at ${coord} missed.`;
-    if (record.outcome === "hit") return `Your vessel was hit at ${coord}!`;
-    return `Your ${shipLabel(record.sunkShipType ?? "")} was destroyed at ${coord}!`;
+  private advanceSelection(): void {
+    const view = this.engine.visibleStateFor("human");
+    const orders = new Map(
+      (view.planning?.ownOrders ?? []).map((o) => [o.shipId, o]),
+    );
+    const next = view.ownShips.find((s) => !s.destroyed && !orders.has(s.id));
+    if (next) this.selectedShipId = next.id;
   }
 
-  private async fire(): Promise<void> {
-    if (
-      this.busy ||
-      this.engine.phase !== "battle" ||
-      this.engine.state.turn !== "human" ||
-      !this.selected
-    ) {
-      return;
-    }
-    if (this.view !== "ai") this.switchView("ai");
-    const target = this.selected;
-    const result = this.engine.fire("human", target);
-    if (!result.ok) {
-      this.status = result.message;
-      this.sync();
-      return;
-    }
+  private async submitOrders(): Promise<void> {
+    if (this.busy || this.engine.phase !== "planning") return;
+    const resolution = this.engine.submitOrders("human");
+    if (resolution) await this.animateResolution(resolution);
+  }
+
+  private async expirePlanning(): Promise<void> {
+    if (this.busy || this.engine.phase !== "planning") return;
+    this.log.unshift("Planning time expired — standing orders resolve.");
+    const resolution = this.engine.expirePlanning();
+    if (resolution) await this.animateResolution(resolution);
+  }
+
+  private async animateResolution(resolution: CombatResolution): Promise<void> {
     this.busy = true;
-    this.selected = null;
-    this.status = `Firing at ${formatCoord(target)}…`;
-    this.syncHud();
-    await this.scene.effects.playShot(target, result.record.outcome, false);
-    this.status = this.describeShot(result.record);
-    this.sync();
+    this.stopCountdown();
+    this.status = "Resolving…";
+    this.refresh();
 
-    if (this.isFinished()) {
-      this.busy = false;
-      this.sync();
-      return;
-    }
+    const viewBefore = this.engine.visibleStateFor("human");
+    const shots = resolution.attacks.map((attack) => {
+      const friendly = attack.attacker === "human";
+      const ship = friendly
+        ? viewBefore.ownShips.find((s) => s.id === attack.shipId)
+        : undefined;
+      const from = ship?.pivotCell
+        ? cellToWorld(ship.pivotCell, this.engine.config)
+        : cellToWorld(attack.target, this.engine.config).add(
+            // Enemy launch point offset toward the enemy side; the
+            // actual firing pivot stays hidden.
+            new THREE.Vector3(10, 5, 6),
+          );
+      return {
+        from,
+        target: attack.target,
+        friendly,
+        hit: attack.hitCells.length > 0 || attack.friendlyCells.length > 0,
+      };
+    });
+    await this.scene.effects.playVolley(shots);
 
-    await delay(750);
-    this.switchView("human");
-    this.status = "Incoming enemy fire…";
-    this.syncHud();
-    await delay(650);
-
-    const aiResult = this.ai.takeTurn(this.engine);
-    if (aiResult.ok) {
-      await this.scene.effects.playShot(
-        aiResult.record.target,
-        aiResult.record.outcome,
-        true,
+    for (const explosion of resolution.explosions) {
+      await this.scene.effects.playExplosion(
+        explosion.center,
+        explosion.radius,
+        explosion.owner === "human",
       );
-      this.status = this.describeShot(aiResult.record);
     }
-    this.sync();
 
-    if (!this.isFinished()) {
-      await delay(750);
-      this.switchView("ai");
-      this.status = "Your turn. Select a target.";
-    }
+    this.recordLog(resolution);
     this.busy = false;
-    this.sync();
+    if (this.engine.phase === "finished") {
+      this.status =
+        this.engine.outcome === "human"
+          ? "Enemy fleet destroyed. Victory."
+          : this.engine.outcome === "ai"
+            ? "Your fleet was destroyed."
+            : "Both fleets destroyed in the same round.";
+      this.refresh();
+    } else {
+      this.beginPlanningRound();
+    }
   }
 
-  private isFinished(): boolean {
-    return this.engine.state.phase === "finished";
+  private recordLog(resolution: CombatResolution): void {
+    const lines: string[] = [];
+    for (const attack of resolution.attacks) {
+      const hits = attack.hitCells.length;
+      if (attack.attacker === "human") {
+        lines.push(
+          hits > 0
+            ? `Your blast at ${formatCoord(attack.target)} hit ${hits} cell${hits === 1 ? "" : "s"}.`
+            : `Your blast at ${formatCoord(attack.target)} missed.`,
+        );
+        if (attack.friendlyCells.length > 0) {
+          lines.push(
+            `Friendly fire: your blast caught ${attack.friendlyCells.length} of your own cells.`,
+          );
+        }
+      } else {
+        lines.push(
+          attack.friendlyCells.length > 0 || hits > 0
+            ? `Enemy blast at ${formatCoord(attack.target)} struck your fleet.`
+            : `Enemy blast at ${formatCoord(attack.target)} missed.`,
+        );
+      }
+    }
+    const view = this.engine.visibleStateFor("human");
+    for (const explosion of resolution.explosions) {
+      if (explosion.owner === "human") {
+        const ship = view.ownShips.find((s) => s.id === explosion.shipId);
+        lines.push(`Your ${ship?.name ?? "ship"} exploded (radius ${explosion.radius}).`);
+      } else {
+        lines.push(`An enemy ship exploded (radius ${explosion.radius}).`);
+      }
+    }
+    this.log = [...lines.reverse(), ...this.log].slice(0, 14);
   }
 
   private newGame(): void {
-    this.engine = new GameEngine();
-    this.ai = new AIPlayer(this.difficulty);
-    this.view = "human";
-    this.depth = null;
-    this.hovered = null;
-    this.selected = null;
-    this.orientation = "x";
+    this.stopCountdown();
+    this.engine = new BattlefieldEngine();
+    this.ai = new SimultaneousAI(this.difficulty);
+    this.ai.planDeployment(this.engine);
+    this.log = [];
     this.busy = false;
-    this.poses = { human: null, ai: null };
-    this.status = "Deploy your fleet, or randomize and start.";
-    this.scene.cameraController.reset();
+    this.selected = null;
+    this.status = "Select a ship, then a pivot cell in your zone.";
     this.selectFirstUnplaced();
-    this.sync();
+    this.scene.cameraController.reset();
+    this.refresh();
   }
 
-  private syncScene(): void {
-    const { validation, ghost } = this.preview();
-    const inDeployment = this.engine.phase === "deployment" && this.view === "human";
-    this.scene.sync(this.engine.state, {
-      owner: this.view,
+  // ---------- input ----------
+
+  private onSelectCell(cell: Vec3): void {
+    if (this.busy) return;
+    if (this.engine.phase === "deployment") {
+      // Clicking a placed ship selects it for repositioning.
+      const view = this.engine.visibleStateFor("human");
+      const clickedShip = view.ownShips.find((s) =>
+        s.cells.some((c) => coordKey(c) === coordKey(cell)),
+      );
+      if (clickedShip && clickedShip.id !== this.selectedShipId) {
+        this.selectedShipId = clickedShip.id;
+        this.selected = null;
+      } else {
+        this.selected = cell;
+      }
+      this.refresh();
+      return;
+    }
+    if (this.engine.phase === "planning") {
+      const view = this.engine.visibleStateFor("human");
+      const clickedShip = view.ownShips.find(
+        (s) =>
+          !s.destroyed &&
+          s.cells.some((c) => coordKey(c) === coordKey(cell)),
+      );
+      // Clicking own ship selects it, unless it is already selected
+      // (then the click is a target order, friendly fire included).
+      if (clickedShip && clickedShip.id !== this.selectedShipId) {
+        this.selectedShipId = clickedShip.id;
+        this.refresh();
+        return;
+      }
+      if (this.selectedShipId) {
+        const result = this.engine.setOrder("human", {
+          shipId: this.selectedShipId,
+          type: "attack",
+          target: cell,
+        });
+        if (result.ok) {
+          this.selected = cell;
+          this.advanceSelection();
+        }
+      }
+      this.refresh();
+    }
+  }
+
+  private onKey(event: KeyboardEvent): void {
+    if (event.key === "r" || event.key === "R") {
+      const axes: Axis[] = ["x", "y", "z"];
+      this.orientation = axes[(axes.indexOf(this.orientation) + 1) % 3]!;
+      this.refresh();
+    } else if (event.key >= "0" && event.key <= "6") {
+      const n = Number(event.key);
+      this.depth = n === 0 ? null : Math.min(n - 1, this.engine.config.board.depth - 1);
+      this.refresh();
+    } else if (event.key === "Escape") {
+      this.selected = null;
+      this.scene.cameraController.unfocus();
+      this.refresh();
+    } else if (event.key === "Enter") {
+      if (this.engine.phase === "deployment") this.confirmPlacement();
+      else if (this.engine.phase === "planning") void this.submitOrders();
+    }
+  }
+
+  // ---------- rendering ----------
+
+  private presentation(): BattlefieldPresentation {
+    const view = this.engine.visibleStateFor("human");
+    const preview = this.deploymentPreview();
+    let previewShip = null;
+    if (preview.anchor && this.selectedShipId) {
+      const ship = view.ownShips.find((s) => s.id === this.selectedShipId);
+      const definition = this.engine.config.fleet.find(
+        (d) => d.id === ship?.definitionId,
+      );
+      if (ship && definition) {
+        const cells = footprintWorldCells(
+          definition.footprint,
+          preview.anchor,
+          orientationAlong(this.orientation),
+        );
+        previewShip = {
+          ...ship,
+          position: preview.anchor,
+          pivotCell: preview.anchor,
+          orientation: orientationAlong(this.orientation),
+          cells,
+          damagedCells: [],
+        };
+      }
+    }
+
+    let blast: Vec3[] = [];
+    let friendlyWarning: Vec3[] = [];
+    if (this.engine.phase === "planning" && this.hovered && !this.busy) {
+      const previewBlast = this.engine.previewBlast("human", this.hovered);
+      blast = previewBlast.cells;
+      friendlyWarning = previewBlast.friendlyCells;
+    }
+
+    return {
+      ...EMPTY_PRESENTATION,
       depth: this.depth,
       hovered: this.hovered,
       selected: this.selected,
-      previewCells: inDeployment && validation ? validation.cells : [],
-      previewValid: inDeployment && validation ? validation.ok : null,
-      previewShip: inDeployment ? ghost : null,
-    });
+      selectedShipId: this.selectedShipId,
+      previewCells: preview.cells,
+      previewValid: preview.valid,
+      previewShip,
+      blastCells: blast,
+      friendlyWarningCells: friendlyWarning,
+      orderTargets: (view.planning?.ownOrders ?? [])
+        .filter((o) => o.type === "attack")
+        .map((o) => ({
+          shipId: o.shipId,
+          target: (o as { target: Vec3 }).target,
+        })),
+    };
   }
 
-  private syncHud(): void {
-    const { validation } = this.preview();
-    const humanView = this.engine.viewFor("human");
+  private refresh(renderHud = true): void {
+    const view = this.engine.visibleStateFor("human");
+    this.scene.sync(view, this.presentation());
+    if (!renderHud) {
+      this.hud.setCoord(this.hovered, this.selected);
+      return;
+    }
+    const preview = this.deploymentPreview();
+    let planningPreview: string | null = null;
+    let planningPreviewOk = true;
+    if (this.engine.phase === "planning" && this.hovered) {
+      const blast = this.engine.previewBlast("human", this.hovered);
+      planningPreview =
+        blast.friendlyShipIds.length > 0
+          ? `Warning: blast at ${formatCoord(this.hovered)} catches your ${blast.friendlyShipIds
+              .map((id) => view.ownShips.find((s) => s.id === id)?.name ?? id)
+              .join(", ")}.`
+          : `Blast preview at ${formatCoord(this.hovered)} (3×3×3). Click to order selected ship.`;
+      planningPreviewOk = blast.friendlyShipIds.length === 0;
+    }
+
+    const orders = new Map(
+      (view.planning?.ownOrders ?? []).map((o) => [o.shipId, o]),
+    );
     const model: HudModel = {
-      phase: this.engine.phase,
-      turn: this.engine.state.turn,
-      winner: this.engine.state.winner,
-      view: this.view,
-      depth: this.depth,
-      busy: this.busy,
+      phase: this.busy
+        ? "resolving"
+        : this.engine.phase === "deployment"
+          ? "deployment"
+          : this.engine.phase === "planning"
+            ? "planning"
+            : "finished",
       status: this.status,
-      selected: this.selected,
-      difficulty: this.difficulty,
+      round: this.busy && this.engine.phase === "planning" ? this.engine.round - 1 : this.engine.round,
+      countdownSeconds: this.countdown,
+      ships: view.ownShips.map((ship) => {
+        const order = orders.get(ship.id);
+        return {
+          id: ship.id,
+          name: ship.name,
+          cells: ship.maxHealth,
+          health: ship.health,
+          maxHealth: ship.maxHealth,
+          placed: ship.position !== null,
+          destroyed: ship.destroyed,
+          orderLabel: order
+            ? order.type === "attack"
+              ? `Attack ${formatCoord(order.target)}`
+              : "Hold"
+            : null,
+        };
+      }),
+      selectedShipId: this.selectedShipId,
       orientation: this.orientation,
       previewMessage:
-        this.engine.phase !== "deployment"
-          ? null
-          : validation
-            ? validation.ok
-              ? `Valid placement at ${formatCoord(this.selected ?? this.hovered)} (${this.orientation.toUpperCase()}).`
-              : validation.message
-            : null,
-      previewValid: validation ? validation.ok : null,
-      canConfirmPlacement: Boolean(
-        this.selectedShipId && this.selected && validation?.ok,
-      ),
-      canStartBattle: this.engine.canStartBattle(),
-      canFire: Boolean(
-        !this.busy &&
-          this.engine.phase === "battle" &&
-          this.engine.state.turn === "human" &&
-          this.selected &&
-          this.view === "ai",
-      ),
-      humanFleet: this.engine.fleetOf("human").map((ship) => ({
-        id: ship.id,
-        label: shipLabel(ship.type),
-        length: ship.length,
-        health: ship.health,
-        placed: ship.anchor !== null,
-        destroyed: ship.status === "destroyed",
-        selected: ship.id === this.selectedShipId,
-      })),
-      enemySunk: humanView.sunkShipTypes.map(shipLabel),
-      enemyRemaining: [...humanView.remainingShipLengths],
-      log: this.logLines(),
+        this.engine.phase === "deployment" ? preview.message : planningPreview,
+      previewOk:
+        this.engine.phase === "deployment" ? preview.valid : planningPreviewOk,
+      canConfirmPlacement: preview.valid && preview.anchor !== null,
+      canStartBattle: this.engine.readyToStart(),
+      difficulty: this.difficulty,
+      enemyShipsDestroyed: view.enemyShipsDestroyed,
+      enemyShipsTotal: this.engine.config.fleet.length,
+      log: this.log,
+      depth: this.depth,
+      boardDepth: this.engine.config.board.depth,
+      outcome: this.engine.outcome,
     };
     this.hud.render(model);
     this.hud.setCoord(this.hovered, this.selected);
   }
-
-  private sync(): void {
-    this.syncScene();
-    this.syncHud();
-  }
 }
 
-const canvas = document.getElementById("scene") as HTMLCanvasElement;
-const hudRoot = document.getElementById("hud") as HTMLElement;
-new App(canvas, hudRoot);
+new App();

@@ -1,155 +1,101 @@
 # Space Battleship — Developer Handoff
 
-## Reference project
-
-Modeled on [minesweeper-3D](https://github.com/chashu459/minesweeper-3D)
-(live: https://minesweeper3d-peach.vercel.app/), inspected at commit
-`b97605e`. Patterns carried over:
-
-- **Pure game logic separated from presentation** — reference `game.ts`
-  has no Three.js imports; here that split is stricter and wider
-  (`src/game` + `src/players` are engine-only, because Battleship has
-  hidden information and an AI that must be provably blind).
-- **TrackballControls camera** (`cameraController.ts`): 360° orbit +
-  roll, no pan, camera-attached studio lights, smooth eased transitions
-  for pivot focus/reset, portrait-aware framing distance. Battleship
-  needs two of these states (one per battlefield) preserved across
-  view switches.
-- **Input disambiguation** (`inputController.ts`): pointer-down position
-  + movement threshold (~5px) separates click-select from drag-orbit;
-  raycast picking against visible meshes with `userData` coordinates;
-  long-press/right-click as secondary action; two-finger twist to roll.
-- **Board view sync** (`boardView.ts`): meshes built once, `sync(viewState)`
-  recolors/shows/hides from game state; depth cueing fades far elements;
-  wireframe cages + outer bounding box make the volume legible.
-- **Procedural everything**: materials, geometry, and Web Audio sound
-  generated in code, zero external assets (`materials.ts`, `sound.ts`).
-- **Glass HUD pills over a full-viewport canvas** (`index.html`,
-  `style.css`, `main.ts`): minimal permanent chrome, popovers for the
-  rest, coordinate badge bottom-left.
-- **Strict TS**: `verbatimModuleSyntax`, `erasableSyntaxOnly`
-  (`import type` for types, no parameter properties). This project adds
-  `strict` + `noUncheckedIndexedAccess`.
-
-Deliberately not carried over: the solver/tutorial machinery, and the
-reference's single-file-per-concern flat layout (this spec asks for
-game/rendering/controllers/ui separation). Note the reference HANDOFF
-has drifted slightly from its code (mentions `tweenManager.ts`, omits
-`gameController.ts`); trust code over docs there.
-
-## Coordinate convention
-
-Logical coordinates are integers: `x` 0–7 (left→right), `y` 0–7
-(bottom→top, vertical), `z` 0–3 (back→front; z=3 nearest the default
-camera). A ship's **anchor is its minimum end** and it extends along
-the positive direction of its orientation axis. Occupied cells are
-always derived (`cellsAlong` / `shipCells`), never stored.
-
-Three.js world mapping (M2, spacing `s`, board centered at origin):
-
-```
-world = ( (x - 3.5) * s, (y - 3.5) * s, (z - 1.5) * s )
-```
-
-Default camera sits at +z looking toward −z, so depth layers read
-front (z=3) to back (z=0).
+Simultaneous-turn 3D area-combat game. Classic alternating
+Battleship (M0–M2) was replaced by this design; see
+`DESIGN_AUDIT.md` for the audit, decisions, and phase history.
+Reference for camera/input/HUD quality: minesweeper-3D
+(https://github.com/chashu459/minesweeper-3D), never modified.
 
 ## Architecture
 
 ```
-src/
-  main.ts                  App controller: presentation state, turn
-                           sequencing, animation timing
-  game/                    pure engine — no Three.js, no DOM
-    types.ts               Vec3, Ship, GameState, PlayerView, coord helpers
-    GameConfig.ts          BOARD 8×8×4, FLEET_SPECS, bounds, neighbors
-    rng.ts                 seeded mulberry32 + shuffle (injectable Rng)
-    Ship.ts / Fleet.ts     creation, derived cells, occupancy map
-    Placement.ts           validation, placement enumeration,
-                           randomized-backtracking random deployment
-    Board.ts               initial state, buildPlayerView (knowledge)
-    Combat.ts              fire resolution: miss/hit/sunk, turns, victory
-    actions/               GameAction union + ActionResolver dispatch
-    GameEngine.ts          owns state; deployment ops, undo, start, fire
-  players/
-    Player.ts              TargetChooser interface (human input + AI)
-    ai/AIPlayer.ts         difficulty -> strategy; takeTurn via engine
-    ai/strategies/         RandomStrategy, HuntTargetStrategy
-  styles/main.css
-tests/                     placement / combat / ai (Vitest, headless)
+src/game/            pure engine — no Three.js, no DOM
+  types.ts           Vec3, Axis, PlayerId, Rng, coord helpers
+  BattleConfig.ts    board/zones/fleet/blast/planning/chain config;
+                     zones govern deployment only, never targeting
+  ShipDefinition.ts  footprint classes; pivot node (main engine) is
+                     the one footprint cell at the local origin, all
+                     cells relative to it; explosionRadius by type
+  ShipFootprint.ts   90-degree rotation basis (24 orientations),
+                     footprint -> world cells around the pivot
+  Battlefield.ts     shared state, both fleets one coordinate
+                     system, shared occupancy, derived health
+  Deployment.ts      whole-footprint zone validation, randomized
+                     backtracking placement (cached options)
+  DamageSystem.ts    stacking per-instance damage, friendly fire
+  AreaAttack.ts      blast volume geometry, clipped, unrestricted
+                     targeting (bounds only)
+  CombatResolver.ts  simultaneous batch resolution from a
+                     pre-resolution snapshot: order-independent,
+                     destroyed ships still fire, chain-reaction
+                     explosions in deterministic waves, hit/miss/
+                     wreck knowledge, win/draw
+  Planning.ts        Attack/Hold orders + validation
+  PlayerKnowledge.ts unknown/miss/hit/wreck; VisibleState (own fleet
+                     + knowledge + enemyShipsDestroyed, zero enemy
+                     ship data) — the only input AI/rendering get
+  BattlefieldEngine.ts deployment ops, planning rounds (hidden
+                     revisable orders, early submit, expirePlanning
+                     timeout), blast preview w/ friendly warning.
+                     Engine owns no wall clock; controller times.
+  rng.ts             seeded mulberry32, shuffle, pick
+src/players/ai/
+  DeploymentPlanner.ts  greedy spread deployment, explosion-overlap
+                        penalty, seeded, valid fallback
+  TargetingPlanner.ts   sweep-first (unknown=1, hit=0.5 capped,
+                        wreck/miss=0, overlap discounted, friendly
+                        penalty) + random difficulty; VisibleState only
+  SimultaneousAI.ts     orchestrates both; planRound at round start,
+                        submits immediately (cannot react to human)
+src/rendering/
+  coordinates.ts     logical->world, centered, spacing 1.05
+  GridRenderer.ts    instanced fills/markers/pick boxes, grid lines,
+                     zone volumes + labels, depth isolation
+  ShipRenderer.ts    footprint hull segments + pivot engine node,
+                     damaged/destroyed/preview palettes
+  BattlefieldRenderer.ts sync(VisibleState, presentation): knowledge
+                     markers, blast preview, order markers/lines
+  EffectsRenderer.ts simultaneous volley + blast flashes, explosions
+  SceneManager.ts    scene, starfield/nebula, picking, loop
+  Materials.ts       holographic palette, labels
+src/controllers/     Trackball camera, input disambiguation
+src/ui/HUD.ts        DOM HUD from view model, callbacks only
+src/main.ts          app controller: presentation state, countdown,
+                     resolution sequencing, combat log
+tests/               battlefield (15), area-combat (15),
+                     planning (8), ai-planner (8) — 46 tests
 ```
 
-M2 presentation layer:
-```
-  rendering/
-    coordinates.ts         logical->world mapping, coord formatting
-    Materials.ts           holographic palette, labels
-    GridRenderer.ts        256 wireframe cells, layer planes/labels
-    ShipRenderer.ts        procedural per-class ship silhouettes
-    BattlefieldRenderer.ts sync(state, presentation); enemy sector
-                           draws only discovered info + wrecks
-    EffectsRenderer.ts     projectile trail + impact ring/flash
-    SceneManager.ts        scene, starfield/nebula, picking, loop
-  controllers/
-    CameraController.ts    Trackball + roll, eased pose transitions,
-                           per-battlefield pose save/restore, focus
-    InputController.ts     click-vs-drag threshold, hover, right-click
-                           cancel, double-click focus, touch twist roll
-  ui/HUD.ts                DOM HUD from a view model (no state mutation)
-```
-Planned for M3: main menu, settings, controls help, `src/audio/`
-procedural sound, victory/defeat polish.
+## Rules summary
 
-### Three kinds of state (keep distinct)
+14×14×6 shared board (1,176 cells), zones human x0–4 / AI x9–13
+(sim-tuned: median game ~6 rounds). Fleet Carrier 5 / Battleship 4 /
+Cruiser 3 / Submarine 3 / Destroyer 2 footprint cells, pivot
+center-ish. 30s simultaneous planning, one hidden Attack/Hold order
+per living ship, revisable until submit, default Hold. 3×3×3 blast,
+unrestricted targeting, stacking damage, friendly fire. Destroyed
+ships explode around the pivot (radius: carrier/battleship 2,
+others 1; `chainReactions` config can disable) and chain in waves.
+Explosion observed = wreck knowledge + destroyed count; hits never
+reveal ship type. Mutual wipe = draw.
 
-1. **Authoritative** (`GameState`): both fleets' anchors/health, phase,
-   turn, winner, full shot log. Only `GameEngine`/`Combat` mutate it.
-2. **Player knowledge** (`PlayerView` via `buildPlayerView`): the
-   viewer's own shot results (`miss`/`hit`/`sunk` per cell), destroyed
-   enemy ship types, remaining enemy lengths. This is the *only* enemy
-   information AI strategies receive — hidden-information enforcement
-   is structural, and tested. A plain hit never reveals ship type;
-   sinking reveals type and upgrades that ship's cells to `sunk`.
-3. **Presentation** (M2+): selected/hovered cell, active battlefield,
-   depth layer, per-view camera, animations. Never feeds back into rules.
+## Information boundary
 
-### Rules decisions (defaults chosen where the spec was silent)
+Authoritative state (`BattlefieldState`) never reaches rendering or
+AI. Both consume `VisibleState`: own ships, own knowledge, own
+pending orders, public config, enemy destroyed count. Enemy launch
+points in volley animation are offset from the target, never the
+hidden pivot. AI orders lock at round start from a snapshot.
 
-- Ships **may touch**; only overlap/out-of-bounds are invalid.
-- **No bonus turn on hit**; strict alternation, human first.
-- Anchor = minimum end, extends +axis (deployment preview shows this).
-- AI difficulty maps to the two strategies: Random / Hunt-and-target.
-- Random deployment is randomized backtracking over all placements:
-  guaranteed to terminate, complete, and valid; `randomizeRemaining`
-  keeps manual placements fixed and reports impossibility without
-  mutating (practically unreachable on this board, but proven, not hoped).
-- Hunt-and-target is probability-density: scores cells by consistent
-  placements of remaining ship lengths; parity-restricted hunting;
-  target mode counts only placements covering unresolved hits, which
-  yields neighbor priority and line-extension (orientation) inference.
+## Known limitations / next (Phase G)
 
-### Future extension points
-
-- New mechanics join the `GameAction` union with a case in
-  `ActionResolver` (move/rotate/scan/bombardment/laser/shield/decoy),
-  each with own validation/execution/result — no placeholder classes.
-- Ship position is anchor+orientation, independent of derived cells,
-  so movement/rotation are validated mutations of those two fields.
-- Knowledge is already separate from authoritative state, so scanning
-  (adding knowledge without firing) and stale intel after movement
-  fit without restructuring.
-- Multiplayer would need the authoritative state server-side and
-  `PlayerView` as the wire format; the engine is already DOM-free.
-
-## Known limitations
-
-- M3 not built yet: no main menu, settings, or sound; HUD is the
-  functional M2 version. Mobile layout is usable (scrolling panel)
-  but not yet polished.
-- No persistence (refresh = new game).
-- Production bundle is ~612 kB minified (Three.js), Vite warns;
-  code-splitting is an M4 consideration.
-- Hunt-and-target does not model touching-ship ambiguity beyond the
-  density weighting; good enough for the initial difficulty tier.
-- `GameEngine` deployment undo history is engine-side UI state, not
-  part of serializable `GameState`.
+- No sound, main menu, or settings screen; difficulty picker is in
+  the deployment panel. No persistence (refresh = new game).
+- Ship models are footprint hull segments, not per-class silhouettes.
+- Bundle ~610 kB minified (mostly Three.js); code-splitting possible.
+- Mobile layout usable (bottom-sheet panel) but not polished.
+- Future ideas recorded: combat-history overlay / blast residue,
+  damage trails once movement exists (visibility rules in
+  DESIGN_AUDIT.md); movement/rotation orders, scanning, weapon
+  types, environmental objects/events, multiplayer — architecture
+  accommodates, none implemented.

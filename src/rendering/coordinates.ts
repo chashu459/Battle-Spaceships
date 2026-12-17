@@ -1,19 +1,25 @@
 import * as THREE from "three";
-import { BOARD } from "../game/GameConfig";
+import {
+  DEFAULT_BATTLE_CONFIG,
+  type BattleConfig,
+} from "../game/BattleConfig";
 import type { Vec3 } from "../game/types";
 
 /**
- * Logical -> world mapping (see HANDOFF.md):
- *   world = ((x - 3.5) * s, (y - 3.5) * s, (z - 1.5) * s)
- * Default camera at +z, so z=3 is the front layer, z=0 the back.
+ * Logical -> world mapping, centered on the battlefield:
+ *   world = ((x - (W-1)/2) * s, (y - (H-1)/2) * s, (z - (D-1)/2) * s)
+ * Default camera at +z, so the highest z is the front layer.
  */
-export const CELL_SPACING = 1.15;
+export const CELL_SPACING = 1.05;
 
-export function cellToWorld(c: Vec3): THREE.Vector3 {
+export function cellToWorld(
+  c: Vec3,
+  config: BattleConfig = DEFAULT_BATTLE_CONFIG,
+): THREE.Vector3 {
   return new THREE.Vector3(
-    (c.x - (BOARD.width - 1) / 2) * CELL_SPACING,
-    (c.y - (BOARD.height - 1) / 2) * CELL_SPACING,
-    (c.z - (BOARD.depth - 1) / 2) * CELL_SPACING,
+    (c.x - (config.board.width - 1) / 2) * CELL_SPACING,
+    (c.y - (config.board.height - 1) / 2) * CELL_SPACING,
+    (c.z - (config.board.depth - 1) / 2) * CELL_SPACING,
   );
 }
 
@@ -22,4 +28,8 @@ export function formatCoord(c: Vec3 | null): string {
   return `X${c.x} · Y${c.y} · Z${c.z}`;
 }
 
-export const LAYER_LABELS = ["Z0 · back", "Z1", "Z2", "Z3 · front"] as const;
+export function layerLabel(z: number, depth: number): string {
+  if (z === 0) return "Z0 · back";
+  if (z === depth - 1) return `Z${z} · front`;
+  return `Z${z}`;
+}

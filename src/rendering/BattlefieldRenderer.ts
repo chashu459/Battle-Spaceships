@@ -1,205 +1,274 @@
 import * as THREE from "three";
-import { shipCells } from "../game/Ship";
-import {
-  coordKey,
-  opponentOf,
-  sameCoord,
-  type GameState,
-  type PlayerId,
-  type Ship,
-  type Vec3,
-} from "../game/types";
-import { GridRenderer } from "./GridRenderer";
-import { COLORS, glowMaterial } from "./Materials";
-import { createShipModel, type ShipPalette } from "./ShipRenderer";
-
-const MARKER_MATERIALS = {
-  unexplored: glowMaterial(COLORS.gridBright, 0.35),
-  miss: glowMaterial(COLORS.miss, 0.55),
-  hit: glowMaterial(COLORS.hit, 0.95),
-  sunk: glowMaterial(COLORS.sunk, 0.9),
-};
+import type { BattleConfig } from "../game/BattleConfig";
+import type { VisibleShip, VisibleState } from "../game/PlayerKnowledge";
+import { coordKey, type Vec3 } from "../game/types";
+import { CELL_SPACING, cellToWorld } from "./coordinates";
+import { GridRenderer, type CellVisual } from "./GridRenderer";
+import { COLORS } from "./Materials";
+import { buildShipGroup, disposeGroup, type ShipPalette } from "./ShipRenderer";
 
 export interface BattlefieldPresentation {
-  /** Whose board is shown. Enemy ships stay hidden until destroyed. */
-  owner: PlayerId;
-  /** Isolated depth layer, or null for the full volume. */
   depth: number | null;
   hovered: Vec3 | null;
   selected: Vec3 | null;
-  /** Deployment preview cells + validity (empty/null when not placing). */
-  previewCells: readonly Vec3[];
-  previewValid: boolean | null;
-  /** Ghost ship for the deployment preview, if a ship is selected. */
-  previewShip: Ship | null;
+  selectedShipId: string | null;
+  /** Deployment preview footprint cells + validity. */
+  previewCells: Vec3[];
+  previewValid: boolean;
+  previewShip: VisibleShip | null;
+  /** Blast volume preview (planning) + friendly cells caught in it. */
+  blastCells: Vec3[];
+  friendlyWarningCells: Vec3[];
+  /** Committed own attack orders to draw as target markers. */
+  orderTargets: Array<{ shipId: string; target: Vec3 }>;
 }
 
+export const EMPTY_PRESENTATION: BattlefieldPresentation = {
+  depth: null,
+  hovered: null,
+  selected: null,
+  selectedShipId: null,
+  previewCells: [],
+  previewValid: true,
+  previewShip: null,
+  blastCells: [],
+  friendlyWarningCells: [],
+  orderTargets: [],
+};
+
+const color = (hex: number) => new THREE.Color(hex);
+
 /**
- * Renders one battlefield from authoritative state + presentation
- * state. Contains no game rules: it only reads state. When showing
- * the enemy sector it draws only discovered information (miss/hit/
- * sunk markers and destroyed ship wrecks), never live enemy ships.
+ * Renders the shared battlefield from the human player's
+ * VisibleState ONLY: own ships in full, discovered hit/miss/wreck
+ * knowledge, zone volumes. Enemy ship positions are never present
+ * in the input, so they cannot leak through rendering.
  */
 export class BattlefieldRenderer {
   readonly group = new THREE.Group();
-  private readonly grid = new GridRenderer();
-  private shipsGroup = new THREE.Group();
+  private readonly config: BattleConfig;
+  private readonly grid: GridRenderer;
+  private shipGroup = new THREE.Group();
+  private overlayGroup = new THREE.Group();
   private shipSignature = "";
 
-  constructor() {
-    this.group.add(this.grid.group, this.shipsGroup);
+  constructor(config: BattleConfig) {
+    this.config = config;
+    this.grid = new GridRenderer(config);
+    this.group.add(this.grid.group, this.shipGroup, this.overlayGroup);
   }
 
   pickTargets(depth: number | null): THREE.Object3D[] {
-    return this.grid.pickTargets(depth);
+    this.grid.setDepth(depth);
+    return this.grid.pickTargets();
   }
 
-  sync(state: GameState, view: BattlefieldPresentation): void {
-    this.grid.setActiveDepth(view.depth);
-    this.syncShips(state, view);
-    this.syncCells(state, view);
+  cellAtInstance(instanceId: number): Vec3 | null {
+    return this.grid.cellAtInstance(instanceId);
   }
 
-  private visibleShips(
-    state: GameState,
-    view: BattlefieldPresentation,
-  ): Array<{ ship: Ship; palette: ShipPalette }> {
-    const fleet = state.players[view.owner].fleet;
-    if (view.owner === "human") {
-      return fleet
-        .filter((s) => s.anchor !== null)
-        .map((ship) => ({ ship, palette: "friendly" as const }));
+  sync(view: VisibleState, presentation: BattlefieldPresentation): void {
+    this.grid.setDepth(presentation.depth);
+    this.syncCells(view, presentation);
+    this.syncShips(view, presentation);
+    this.syncOverlays(view, presentation);
+  }
+
+  private syncCells(
+    view: VisibleState,
+    presentation: BattlefieldPresentation,
+  ): void {
+    const visuals = new Map<string, CellVisual>();
+    const set = (
+      cell: Vec3,
+      fill: number,
+      fillScale: number,
+      marker: number | null,
+      markerScale = 1,
+    ) => {
+      visuals.set(coordKey(cell), {
+        fill: color(fill),
+        fillScale,
+        marker: marker === null ? null : color(marker),
+        markerScale,
+      });
+    };
+
+    // Knowledge markers: persistent hit / miss / wreck.
+    for (const [key, knowledge] of Object.entries(view.knowledge)) {
+      const [x, y, z] = key.split(",").map(Number);
+      const cell = { x: x!, y: y!, z: z! };
+      if (knowledge === "hit") set(cell, COLORS.hit, 0.55, COLORS.hit, 1.15);
+      else if (knowledge === "wreck") set(cell, COLORS.sunk, 0.7, COLORS.sunk, 1.5);
+      else set(cell, COLORS.miss, 0.22, COLORS.miss, 0.45);
     }
-    // Enemy sector: only destroyed ships are revealed, as wrecks.
-    return fleet
-      .filter((s) => s.status === "destroyed")
-      .map((ship) => ({ ship, palette: "enemy" as const }));
+
+    // Faint dots over unexplored enemy-zone cells (search space).
+    const enemyZone = this.config.deploymentZones.ai;
+    for (let x = enemyZone.min.x; x <= enemyZone.max.x; x++)
+      for (let y = enemyZone.min.y; y <= enemyZone.max.y; y++)
+        for (let z = enemyZone.min.z; z <= enemyZone.max.z; z++) {
+          const cell = { x, y, z };
+          if (!visuals.has(coordKey(cell))) {
+            set(cell, COLORS.enemy, 0.1, COLORS.enemy, 0.28);
+          }
+        }
+
+    // Own ship cells tint.
+    for (const ship of view.ownShips) {
+      for (const cell of ship.cells) {
+        if (!visuals.has(coordKey(cell))) {
+          set(cell, COLORS.friendly, 0.3, null);
+        }
+      }
+    }
+
+    // Blast preview volume, then friendly-fire warnings on top.
+    for (const cell of presentation.blastCells) {
+      set(cell, COLORS.hit, 0.85, COLORS.hit, 0.7);
+    }
+    for (const cell of presentation.friendlyWarningCells) {
+      set(cell, COLORS.invalid, 1, COLORS.invalid, 1.4);
+    }
+
+    // Deployment preview.
+    for (const cell of presentation.previewCells) {
+      set(
+        cell,
+        presentation.previewValid ? COLORS.valid : COLORS.invalid,
+        0.9,
+        presentation.previewValid ? COLORS.valid : COLORS.invalid,
+        0.8,
+      );
+    }
+
+    if (presentation.hovered) {
+      const existing = visuals.get(coordKey(presentation.hovered));
+      set(
+        presentation.hovered,
+        COLORS.gridBright,
+        0.95,
+        existing?.marker ? COLORS.gridBright : COLORS.gridBright,
+        0.9,
+      );
+    }
+    if (presentation.selected) {
+      set(presentation.selected, COLORS.selected, 1, COLORS.selected, 1.2);
+    }
+
+    this.grid.applyVisuals(visuals);
   }
 
-  private syncShips(state: GameState, view: BattlefieldPresentation): void {
-    const visible = this.visibleShips(state, view);
-    const preview = view.previewShip;
+  private syncShips(
+    view: VisibleState,
+    presentation: BattlefieldPresentation,
+  ): void {
     const signature = JSON.stringify([
-      view.owner,
-      visible.map(({ ship }) => [ship.id, ship.anchor, ship.orientation, ship.status]),
-      preview
-        ? [preview.id, preview.anchor, preview.orientation, view.previewValid]
+      view.ownShips.map((s) => [
+        s.id,
+        s.position,
+        s.orientation,
+        s.damagedCells,
+        s.destroyed,
+      ]),
+      presentation.selectedShipId,
+      presentation.previewShip
+        ? [
+            presentation.previewShip.id,
+            presentation.previewShip.position,
+            presentation.previewShip.orientation,
+            presentation.previewValid,
+          ]
         : null,
     ]);
     if (signature === this.shipSignature) return;
     this.shipSignature = signature;
 
-    this.group.remove(this.shipsGroup);
-    this.shipsGroup.traverse((obj) => {
-      if (obj instanceof THREE.Mesh || obj instanceof THREE.LineSegments) {
-        obj.geometry.dispose();
-        (obj.material as THREE.Material).dispose();
-      }
-    });
-    this.shipsGroup = new THREE.Group();
-    for (const { ship, palette } of visible) {
-      this.shipsGroup.add(createShipModel(ship, palette));
-    }
-    if (preview && preview.anchor) {
-      const ghost = createShipModel(
-        preview,
-        view.previewValid ? "preview-valid" : "preview-invalid",
+    this.group.remove(this.shipGroup);
+    disposeGroup(this.shipGroup);
+    this.shipGroup = new THREE.Group();
+    for (const ship of view.ownShips) {
+      this.shipGroup.add(
+        buildShipGroup(
+          ship,
+          this.config,
+          "friendly",
+          ship.id === presentation.selectedShipId,
+        ),
       );
-      ghost.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) {
-          const mat = obj.material as THREE.Material & { opacity: number };
-          mat.transparent = true;
-          mat.opacity = Math.min(mat.opacity, 0.55);
-        }
-      });
-      this.shipsGroup.add(ghost);
     }
-    this.group.add(this.shipsGroup);
+    if (presentation.previewShip) {
+      const palette: ShipPalette = presentation.previewValid
+        ? "preview-valid"
+        : "preview-invalid";
+      this.shipGroup.add(buildShipGroup(presentation.previewShip, this.config, palette));
+    }
+    this.group.add(this.shipGroup);
   }
 
-  private syncCells(state: GameState, view: BattlefieldPresentation): void {
-    // Shots fired AT this board by the opponent.
-    const incoming = state.players[opponentOf(view.owner)].shotsFired;
-    const previewKeys = new Set(view.previewCells.map(coordKey));
-    const friendlyShipCells = new Set<string>();
-    if (view.owner === "human") {
-      for (const ship of state.players.human.fleet) {
-        for (const cell of shipCells(ship)) friendlyShipCells.add(coordKey(cell));
-      }
+  private syncOverlays(
+    view: VisibleState,
+    presentation: BattlefieldPresentation,
+  ): void {
+    this.group.remove(this.overlayGroup);
+    disposeGroup(this.overlayGroup);
+    this.overlayGroup = new THREE.Group();
+
+    // Blast volume boundary box.
+    if (presentation.blastCells.length > 0) {
+      const points = presentation.blastCells.map((c) => cellToWorld(c, this.config));
+      const box = new THREE.Box3();
+      for (const p of points) box.expandByPoint(p);
+      box.expandByScalar(CELL_SPACING / 2);
+      const size = box.getSize(new THREE.Vector3());
+      const center = box.getCenter(new THREE.Vector3());
+      const geometry = new THREE.BoxGeometry(size.x, size.y, size.z);
+      const edges = new THREE.LineSegments(
+        new THREE.EdgesGeometry(geometry),
+        new THREE.LineBasicMaterial({
+          color: COLORS.hit,
+          transparent: true,
+          opacity: 0.95,
+        }),
+      );
+      edges.position.copy(center);
+      this.overlayGroup.add(edges);
     }
 
-    for (const visual of this.grid.cells.values()) {
-      const { coord, fill, marker } = visual;
-      const key = coordKey(coord);
-      const known = incoming[key];
-      const isHovered = view.hovered !== null && sameCoord(view.hovered, coord);
-      const isSelected = view.selected !== null && sameCoord(view.selected, coord);
-      const inPreview = previewKeys.has(key);
-
-      // Marker: miss / hit / sunk.
-      if (known === "miss") {
-        marker.visible = true;
-        marker.material = MARKER_MATERIALS.miss;
-        marker.scale.setScalar(0.55);
-      } else if (known === "hit") {
-        marker.visible = true;
-        marker.material = MARKER_MATERIALS.hit;
-        marker.scale.setScalar(1);
-      } else if (known === "sunk") {
-        marker.visible = true;
-        marker.material = MARKER_MATERIALS.sunk;
-        marker.scale.setScalar(0.85);
-      } else {
-        // Faint center dot so individual cells stay identifiable
-        // inside the wireframe volume.
-        marker.visible = true;
-        marker.material = MARKER_MATERIALS.unexplored;
-        marker.scale.setScalar(0.2);
-      }
-
-      // Fill: selection/hover/preview take precedence over knowledge.
-      const fillMat = fill.material as THREE.MeshBasicMaterial;
-      if (isSelected) {
-        fill.visible = true;
-        fillMat.color.setHex(COLORS.selected);
-        fillMat.opacity = 0.38;
-      } else if (inPreview) {
-        fill.visible = true;
-        fillMat.color.setHex(view.previewValid ? COLORS.valid : COLORS.invalid);
-        fillMat.opacity = 0.32;
-      } else if (isHovered) {
-        fill.visible = true;
-        fillMat.color.setHex(COLORS.gridBright);
-        fillMat.opacity = 0.28;
-      } else if (known === "hit") {
-        fill.visible = true;
-        fillMat.color.setHex(COLORS.hit);
-        fillMat.opacity = 0.3;
-      } else if (known === "sunk") {
-        fill.visible = true;
-        fillMat.color.setHex(COLORS.sunk);
-        fillMat.opacity = 0.22;
-      } else if (known === "miss") {
-        fill.visible = true;
-        fillMat.color.setHex(COLORS.miss);
-        fillMat.opacity = 0.1;
-      } else if (friendlyShipCells.has(key)) {
-        fill.visible = true;
-        fillMat.color.setHex(COLORS.friendly);
-        fillMat.opacity = 0.07;
-      } else {
-        fill.visible = false;
+    // Order target markers + lines from firing ship pivots.
+    for (const order of presentation.orderTargets) {
+      const ship = view.ownShips.find((s) => s.id === order.shipId);
+      const targetPos = cellToWorld(order.target, this.config);
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(CELL_SPACING * 0.42, 0.03, 8, 36),
+        new THREE.MeshBasicMaterial({
+          color: COLORS.selected,
+          transparent: true,
+          opacity: 0.95,
+          depthWrite: false,
+        }),
+      );
+      ring.position.copy(targetPos);
+      ring.rotation.x = Math.PI / 2.4;
+      this.overlayGroup.add(ring);
+      if (ship?.pivotCell) {
+        const from = cellToWorld(ship.pivotCell, this.config);
+        const lineGeo = new THREE.BufferGeometry().setFromPoints([from, targetPos]);
+        const line = new THREE.Line(
+          lineGeo,
+          new THREE.LineBasicMaterial({
+            color: COLORS.selected,
+            transparent: true,
+            opacity: 0.35,
+          }),
+        );
+        this.overlayGroup.add(line);
       }
     }
+    this.group.add(this.overlayGroup);
   }
 
-  /** Gentle pulse/rotation on hit markers. */
-  update(timeMs: number): void {
-    const t = timeMs / 1000;
-    for (const { marker } of this.grid.cells.values()) {
-      if (!marker.visible) continue;
-      marker.rotation.y = t * 1.6;
-      marker.rotation.x = t * 0.9;
-    }
+  update(now: number): void {
+    this.grid.update(now);
   }
 }
