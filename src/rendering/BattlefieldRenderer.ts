@@ -8,8 +8,7 @@ import { COLORS } from "./Materials";
 import { buildShipGroup, disposeGroup, type ShipPalette } from "./ShipRenderer";
 
 export interface BattlefieldPresentation {
-  sliceAxis: Axis;
-  sliceIndex: number | null;
+  planes: Array<{ axis: Axis; value: number | null }>;
   hovered: Vec3 | null;
   selected: Vec3 | null;
   selectedShipId: string | null;
@@ -25,8 +24,7 @@ export interface BattlefieldPresentation {
 }
 
 export const EMPTY_PRESENTATION: BattlefieldPresentation = {
-  sliceAxis: "z",
-  sliceIndex: null,
+  planes: [],
   hovered: null,
   selected: null,
   selectedShipId: null,
@@ -60,8 +58,7 @@ export class BattlefieldRenderer {
     this.group.add(this.grid.group, this.shipGroup, this.overlayGroup);
   }
 
-  pickTargets(axis: Axis, index: number | null): THREE.Object3D[] {
-    this.grid.setSlice(axis, index);
+  pickTargets(): THREE.Object3D[] {
     return this.grid.pickTargets();
   }
 
@@ -70,7 +67,7 @@ export class BattlefieldRenderer {
   }
 
   sync(view: VisibleState, presentation: BattlefieldPresentation): void {
-    this.grid.setSlice(presentation.sliceAxis, presentation.sliceIndex);
+    this.grid.setPlanes(presentation.planes);
     this.syncCells(view, presentation);
     this.syncShips(view, presentation);
     this.syncOverlays(view, presentation);
@@ -116,13 +113,19 @@ export class BattlefieldRenderer {
         for (let z = 0; z < depth; z++) {
           const cell = { x, y, z };
           if (visuals.has(coordKey(cell))) continue;
-          const inSlice =
-            presentation.sliceIndex !== null &&
-            cell[presentation.sliceAxis] === presentation.sliceIndex;
+          const activePlanes = presentation.planes.filter(
+            (plane) => plane.value !== null,
+          );
+          const planeHits = activePlanes.filter(
+            (plane) => cell[plane.axis] === plane.value,
+          ).length;
           const inEnemy =
             x >= enemyZone.min.x && x <= enemyZone.max.x;
-          if (inSlice) {
-            set(cell, COLORS.gridBright, 0.5, COLORS.gridBright, 0.4);
+          if (planeHits >= 2) {
+            // Intersection line cells: strongest highlight.
+            set(cell, COLORS.selected, 0.85, COLORS.selected, 1.1);
+          } else if (planeHits === 1) {
+            set(cell, COLORS.gridBright, 0.42, COLORS.gridBright, 0.35);
           } else if (inEnemy) {
             set(cell, COLORS.enemy, 0.1, COLORS.enemy, 0.28);
           } else {

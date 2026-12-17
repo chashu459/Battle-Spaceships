@@ -15,6 +15,7 @@ import { cellToWorld, formatCoord } from "./rendering/coordinates";
 import { SceneManager } from "./rendering/SceneManager";
 import { HUD, type HudModel } from "./ui/HUD";
 import { SoundManager } from "./ui/SoundManager";
+import { snapToIntersection, type TargetPlane } from "./ui/targeting";
 
 /**
  * App controller: owns presentation state and the planning
@@ -29,16 +30,12 @@ class App {
   private readonly hud: HUD;
   private readonly sound = new SoundManager();
 
-  /** Targeting plane: the two selected axes; aiming locks to the
-   *  plane they span at the fixed third-axis layer. */
-  private targetAxes: Axis[] = ["x", "y"];
-  private sliceIndex: number | null = null;
-
-  private get fixedAxis(): Axis {
-    return (["x", "y", "z"] as Axis[]).find(
-      (axis) => !this.targetAxes.includes(axis),
-    )!;
-  }
+  /** Two independent targeting planes; aiming snaps to their
+   *  intersection line. */
+  private planes: TargetPlane[] = [
+    { axis: "x", value: 12 },
+    { axis: "y", value: 8 },
+  ];
   private hovered: Vec3 | null = null;
   private selected: Vec3 | null = null;
   private selectedShipId: string | null = null;
@@ -86,16 +83,34 @@ class App {
         this.difficulty = difficulty;
         this.ai = new SimultaneousAI(difficulty);
       },
-      onToggleTargetAxis: (axis) => {
-        if (this.targetAxes.includes(axis)) return;
-        // Keep exactly two: the newly picked axis replaces the
-        // least-recently selected one.
-        this.targetAxes = [this.targetAxes[1]!, axis];
-        this.sliceIndex = null;
+      onPlaneAxis: (slot, axis) => {
+        const other = this.planes[1 - slot]!;
+        // Planes must fix different axes; swap if needed.
+        if (other.axis === axis) other.axis = this.planes[slot]!.axis;
+        this.planes[slot]!.axis = axis;
+        const dims = {
+          x: this.engine.config.board.width,
+          y: this.engine.config.board.height,
+          z: this.engine.config.board.depth,
+        };
+        for (const plane of this.planes) {
+          if (plane.value !== null) {
+            plane.value = Math.min(plane.value, dims[plane.axis] - 1);
+          }
+        }
         this.refresh();
       },
-      onSliceIndex: (index) => {
-        this.sliceIndex = index;
+      onPlaneValue: (slot, value) => {
+        const dims = {
+          x: this.engine.config.board.width,
+          y: this.engine.config.board.height,
+          z: this.engine.config.board.depth,
+        };
+        const plane = this.planes[slot]!;
+        plane.value =
+          value === null
+            ? null
+            : Math.max(0, Math.min(value, dims[plane.axis] - 1));
         this.refresh();
       },
       onResetCamera: () => this.scene.cameraController.reset(),
@@ -109,10 +124,10 @@ class App {
 
     new InputController(
       canvas,
-      (x, y) => this.scene.pickCell(x, y, this.fixedAxis, this.sliceIndex),
+      (x, y) => this.scene.pickCell(x, y),
       {
         onHover: (cell) => {
-          this.hovered = cell;
+          this.hovered = cell ? snapToIntersection(cell, this.planes) : null;
           this.refresh(false);
         },
         onSelect: (cell) => this.onSelectCell(cell),
@@ -386,8 +401,9 @@ class App {
 
   // ---------- input ----------
 
-  private onSelectCell(cell: Vec3): void {
+  private onSelectCell(rawCell: Vec3): void {
     if (this.busy) return;
+    const cell = snapToIntersection(rawCell, this.planes);
     if (this.engine.phase === "deployment") {
       // Clicking a placed ship selects it for repositioning.
       const view = this.engine.visibleStateFor("human");
@@ -438,29 +454,20 @@ class App {
       const axes: Axis[] = ["x", "y", "z"];
       this.orientation = axes[(axes.indexOf(this.orientation) + 1) % 3]!;
       this.refresh();
-    } else if (event.key === "Tab") {
-      event.preventDefault();
-      const planes: Axis[][] = [["x", "y"], ["x", "z"], ["y", "z"]];
-      const current = planes.findIndex(
-        (plane) =>
-          plane[0] === this.targetAxes[0] && plane[1] === this.targetAxes[1],
-      );
-      this.targetAxes = planes[(current + 1) % planes.length]!;
-      this.sliceIndex = null;
-      this.refresh();
-    } else if (event.key === "[" || event.key === "]") {
+    } else if (["[", "]", ";", "'"].includes(event.key)) {
+      const slot = event.key === "[" || event.key === "]" ? 0 : 1;
+      const delta = event.key === "]" || event.key === "'" ? 1 : -1;
       const dims = {
         x: this.engine.config.board.width,
         y: this.engine.config.board.height,
         z: this.engine.config.board.depth,
       };
-      const count = dims[this.fixedAxis];
-      const current = this.sliceIndex ?? (event.key === "]" ? -1 : count);
-      const next = current + (event.key === "]" ? 1 : -1);
-      this.sliceIndex = next < 0 || next >= count ? null : next;
-      this.refresh();
-    } else if (event.key === "0") {
-      this.sliceIndex = null;
+      const plane = this.planes[slot]!;
+      const current = plane.value ?? Math.floor(dims[plane.axis] / 2);
+      plane.value = Math.max(
+        0,
+        Math.min(current + delta, dims[plane.axis] - 1),
+      );
       this.refresh();
     } else if (event.key === "Escape") {
       this.selected = null;
@@ -510,8 +517,7 @@ class App {
 
     return {
       ...EMPTY_PRESENTATION,
-      sliceAxis: this.fixedAxis,
-      sliceIndex: this.sliceIndex,
+      planes: this.planes,
       hovered: this.hovered,
       selected: this.selected,
       selectedShipId: this.selectedShipId,
@@ -593,8 +599,7 @@ class App {
       enemyShipsDestroyed: view.enemyShipsDestroyed,
       enemyShipsTotal: this.engine.config.fleet.length,
       log: this.log,
-      targetAxes: this.targetAxes,
-      sliceIndex: this.sliceIndex,
+      planes: this.planes,
       boardDims: {
         x: this.engine.config.board.width,
         y: this.engine.config.board.height,

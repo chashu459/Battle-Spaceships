@@ -3,12 +3,13 @@ import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment
 import { CameraController } from "../controllers/CameraController";
 import type { BattleConfig } from "../game/BattleConfig";
 import type { VisibleState } from "../game/PlayerKnowledge";
-import type { Axis, Vec3 } from "../game/types";
+import type { Vec3 } from "../game/types";
 import {
   BattlefieldRenderer,
   type BattlefieldPresentation,
 } from "./BattlefieldRenderer";
 import { EffectsRenderer } from "./EffectsRenderer";
+import { makeLabel } from "./Materials";
 
 /**
  * Owns the Three.js scene: space environment (starfield, restrained
@@ -28,6 +29,11 @@ export class SceneManager {
   private readonly pointer = new THREE.Vector2();
   private lastTime = performance.now();
   private stars: THREE.Points;
+  private readonly gyroScene = new THREE.Scene();
+  private readonly gyroCamera = new THREE.OrthographicCamera(
+    -1.95, 1.95, 1.95, -1.95, 0.1, 10,
+  );
+  private readonly gyroGroup = new THREE.Group();
 
   constructor(canvas: HTMLCanvasElement, config: BattleConfig) {
     this.canvas = canvas;
@@ -54,6 +60,7 @@ export class SceneManager {
     this.stars = this.buildStarfield();
     this.scene.add(this.stars, this.buildNebula(), this.battlefield.group, this.effects.group);
 
+    this.buildGyroscope();
     this.cameraController = new CameraController(
       this.camera,
       canvas,
@@ -134,18 +141,13 @@ export class SceneManager {
   }
 
   /** Raycast pick: nearest cell under the pointer, or null. */
-  pickCell(
-    clientX: number,
-    clientY: number,
-    sliceAxis: Axis,
-    sliceIndex: number | null,
-  ): Vec3 | null {
+  pickCell(clientX: number, clientY: number): Vec3 | null {
     const rect = this.canvas.getBoundingClientRect();
     this.pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
     this.pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
     this.raycaster.setFromCamera(this.pointer, this.camera);
     const hits = this.raycaster.intersectObjects(
-      this.battlefield.pickTargets(sliceAxis, sliceIndex),
+      this.battlefield.pickTargets(),
       false,
     );
     if (hits.length === 0 || hits[0]!.instanceId === undefined) return null;
@@ -154,6 +156,64 @@ export class SceneManager {
 
   sync(view: VisibleState, presentation: BattlefieldPresentation): void {
     this.battlefield.sync(view, presentation);
+  }
+
+  /**
+   * Small orientation gyroscope rendered in the top-left corner:
+   * X/Y/Z axes in a separate scene whose rotation mirrors the main
+   * camera, so users can track which way is which while orbiting.
+   */
+  private buildGyroscope(): void {
+    const axes: Array<[THREE.Vector3, number, string, string]> = [
+      [new THREE.Vector3(1, 0, 0), 0xf87171, "X", "#fca5a5"],
+      [new THREE.Vector3(0, 1, 0), 0x4ade80, "Y", "#86efac"],
+      [new THREE.Vector3(0, 0, 1), 0x60a5fa, "Z", "#93c5fd"],
+    ];
+    for (const [dir, color, text, labelColor] of axes) {
+      const arrow = new THREE.ArrowHelper(dir, new THREE.Vector3(), 1, color, 0.28, 0.16);
+      this.gyroGroup.add(arrow);
+      const label = makeLabel(text, labelColor);
+      label.scale.set(1.25, 0.62, 1);
+      label.position.copy(dir).multiplyScalar(1.28);
+      this.gyroGroup.add(label);
+      const negative = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints([
+          new THREE.Vector3(),
+          dir.clone().multiplyScalar(-0.55),
+        ]),
+        new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.35 }),
+      );
+      this.gyroGroup.add(negative);
+    }
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(1.05, 0.012, 8, 64),
+      new THREE.MeshBasicMaterial({
+        color: 0x67e8f9,
+        transparent: true,
+        opacity: 0.35,
+      }),
+    );
+    this.gyroGroup.add(ring);
+    this.gyroScene.add(this.gyroGroup);
+    this.gyroCamera.position.set(0, 0, 4);
+  }
+
+  private renderGyroscope(): void {
+    const size = 118;
+    const margin = 14;
+    const height = this.canvas.clientHeight || window.innerHeight;
+    // Mirror the main camera orientation (including roll).
+    this.gyroGroup.quaternion.copy(this.camera.quaternion).invert();
+    this.renderer.setScissorTest(true);
+    this.renderer.setScissor(margin, height - size - 58, size, size);
+    this.renderer.setViewport(margin, height - size - 58, size, size);
+    this.renderer.autoClear = false;
+    this.renderer.clearDepth();
+    this.renderer.render(this.gyroScene, this.gyroCamera);
+    this.renderer.autoClear = true;
+    this.renderer.setScissorTest(false);
+    const width = this.canvas.clientWidth || window.innerWidth;
+    this.renderer.setViewport(0, 0, width, height);
   }
 
   private animate = (): void => {
@@ -166,5 +226,6 @@ export class SceneManager {
     this.battlefield.update(now);
     this.stars.rotation.y += dt * 0.004;
     this.renderer.render(this.scene, this.camera);
+    this.renderGyroscope();
   };
 }

@@ -29,9 +29,8 @@ export interface HudModel {
   enemyShipsDestroyed: number;
   enemyShipsTotal: number;
   log: string[];
-  /** The two selected targeting-plane axes; the third is fixed. */
-  targetAxes: Axis[];
-  sliceIndex: number | null;
+  /** Two independent targeting planes. */
+  planes: Array<{ axis: Axis; value: number | null }>;
   boardDims: { x: number; y: number; z: number };
   outcome: "human" | "ai" | "draw" | null;
   soundOn: boolean;
@@ -48,8 +47,8 @@ export interface HudCallbacks {
   onHold: () => void;
   onSubmitOrders: () => void;
   onDifficulty: (difficulty: "random" | "sweep") => void;
-  onToggleTargetAxis: (axis: Axis) => void;
-  onSliceIndex: (index: number | null) => void;
+  onPlaneAxis: (slot: number, axis: Axis) => void;
+  onPlaneValue: (slot: number, value: number | null) => void;
   onResetCamera: () => void;
   onNewGame: () => void;
   onToggleSound: () => void;
@@ -87,11 +86,26 @@ export class HUD {
         case "start-battle": this.callbacks.onStartBattle(); break;
         case "hold": this.callbacks.onHold(); break;
         case "submit": this.callbacks.onSubmitOrders(); break;
-        case "target-axis": this.callbacks.onToggleTargetAxis(value as Axis); break;
-        case "slice-index": this.callbacks.onSliceIndex(value === "all" ? null : Number(value)); break;
+        case "plane-axis": this.callbacks.onPlaneAxis(Number(target.dataset.slot), value as Axis); break;
+        case "plane-off": this.callbacks.onPlaneValue(Number(target.dataset.slot), null); break;
+        case "plane-step": {
+          const slot = Number(target.dataset.slot);
+          const current = Number(target.dataset.current);
+          this.callbacks.onPlaneValue(slot, current + Number(value));
+          break;
+        }
         case "reset-camera": this.callbacks.onResetCamera(); break;
         case "new-game": this.callbacks.onNewGame(); break;
         case "toggle-sound": this.callbacks.onToggleSound(); break;
+      }
+    });
+    this.root.addEventListener("input", (event) => {
+      const target = event.target as HTMLInputElement;
+      if (target.dataset.action === "plane-slider") {
+        this.callbacks.onPlaneValue(
+          Number(target.dataset.slot),
+          Number(target.value),
+        );
       }
     });
     this.root.addEventListener("change", (event) => {
@@ -203,22 +217,26 @@ export class HUD {
             <div class="row"><button data-action="new-game">New game</button></div>
           </div>`;
 
-    const fixedAxis = (["x", "y", "z"] as Axis[]).find(
-      (axis) => !model.targetAxes.includes(axis),
-    )!;
-    const axisButtons = (["x", "y", "z"] as Axis[])
-      .map(
-        (axis) =>
-          `<button class="seg ${model.targetAxes.includes(axis) ? "active" : ""}" data-action="target-axis" data-value="${axis}" title="Toggle ${axis.toUpperCase()} in targeting plane">${axis.toUpperCase()}</button>`,
-      )
-      .join("");
-    const layerCount = model.boardDims[fixedAxis];
-    const layerButtons = [
-      `<button class="seg ${model.sliceIndex === null ? "active" : ""}" data-action="slice-index" data-value="all">All</button>`,
-      ...Array.from({ length: layerCount }, (_, i) =>
-        `<button class="seg ${model.sliceIndex === i ? "active" : ""}" data-action="slice-index" data-value="${i}">${i}</button>`,
-      ),
-    ].join("");
+    const planeControls = model.planes
+      .map((plane, slot) => {
+        const max = model.boardDims[plane.axis] - 1;
+        const axisButtons = (["x", "y", "z"] as Axis[])
+          .map(
+            (axis) =>
+              `<button class="seg ${plane.axis === axis ? "active" : ""}" data-action="plane-axis" data-slot="${slot}" data-value="${axis}">${axis.toUpperCase()}</button>`,
+          )
+          .join("");
+        const value = plane.value ?? Math.floor(max / 2);
+        return `<span class="plane-control">
+          <span class="depth-label">Plane ${slot + 1}</span>${axisButtons}
+          <button data-action="plane-step" data-slot="${slot}" data-current="${value}" data-value="-1">−</button>
+          <input type="range" min="0" max="${max}" step="1" value="${value}" data-action="plane-slider" data-slot="${slot}" />
+          <button data-action="plane-step" data-slot="${slot}" data-current="${value}" data-value="1">+</button>
+          <span class="plane-value">${plane.value === null ? "off" : `${plane.axis.toUpperCase()}=${plane.value}`}</span>
+          <button data-action="plane-off" data-slot="${slot}">Off</button>
+        </span>`;
+      })
+      .join('<span class="sep"></span>');
 
     const banner =
       model.phase === "finished" && model.outcome
@@ -236,8 +254,8 @@ export class HUD {
       <div class="pill top-right"><button data-action="toggle-sound" title="Toggle sound">${model.soundOn ? "♪ Sound" : "♪ Muted"}</button><button data-action="reset-camera" title="Reset camera">⌂ Camera</button></div>
       ${panel}
       <div class="pill coord-badge">—</div>
-      <div class="pill depth-bar"><span class="depth-label">Target plane</span>${axisButtons}<span class="depth-label">${fixedAxis.toUpperCase()}=</span>${layerButtons}</div>
-      <div class="hint">Drag orbit · scroll zoom · right-drag roll · click select/target · R rotate ship · Tab cycle target plane · [ ] layer · 0 all layers · Enter confirm/submit · Esc cancel</div>
+      <div class="pill depth-bar">${planeControls}</div>
+      <div class="hint">Drag orbit · scroll zoom · right-drag roll · click select/target · R rotate ship · [ ] move plane 1 · ; ' move plane 2 · Enter confirm/submit · Esc cancel</div>
       ${banner}
     `;
     this.coordEl = this.root.querySelector(".coord-badge");
